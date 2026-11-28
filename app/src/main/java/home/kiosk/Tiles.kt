@@ -53,12 +53,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
-val Bg = Color(0xFF0E0F12)
-val TextDim = Color(0xFF8A8F98)
-val CardBg = Color(0xFF17191E)
-val Chip = Color(0xFF262930)
-/** The app's accent: active tiles, selected chips, primary buttons. */
-val Amber = Color(0xFFFFB74D)
+// Colours follow Settings → Appearance (see Theme.kt); the defaults are the original look.
+val Bg: Color get() = paletteAt(themeSettings?.themePalette ?: 0).bg
+val TextDim: Color get() = paletteAt(themeSettings?.themePalette ?: 0).textDim
+val CardBg: Color get() = paletteAt(themeSettings?.themePalette ?: 0).card
+val Chip: Color get() = paletteAt(themeSettings?.themePalette ?: 0).chip
+/** The app's accent (amber unless changed): active tiles, selected chips, primary buttons. */
+val Amber: Color get() = accentAt(themeSettings?.themeAccent ?: 0)
 private val Heat = Color(0xFFFF8A65)
 private val Cool = Color(0xFF64B5F6)
 private val Alert = Color(0xFFE57373)

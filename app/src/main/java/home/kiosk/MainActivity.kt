@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
         volumeControlStream = AudioManager.STREAM_MUSIC // hardware buttons move what volume_music reports, not the ringer
         val prefs = getSharedPreferences("kiosk", Context.MODE_PRIVATE)
         settings = Settings(prefs)
+        themeSettings = settings
         applyWindow()
         // Device owner installs without asking, so keep up with releases on our own. Others update from HA (command_update) or Obtainium.
         if (Updater.silent(this)) lifecycleScope.launch {

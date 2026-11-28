@@ -502,7 +502,7 @@ fun loudness(pcm: ByteArray, n: Int): Float {
     return (rms * 8).toFloat().coerceIn(0f, 1f)
 }
 
-private val BarColors = listOf(Amber, Color(0xFFFF7A45), Color(0xFFE85D9E), Color(0xFF4FC3F7), Amber)
+private val BarColors get() = listOf(Amber, Color(0xFFFF7A45), Color(0xFFE85D9E), Color(0xFF4FC3F7), Amber)
 
 /**
  * Docked voice bubble: sits at the bottom over the dashboard (which stays usable) with a glowing gradient bar
