@@ -40,6 +40,19 @@ class RemoteTest {
         listOf("previous", "next").forEach { assertNull(it, defaultKeyService(fire, it)) }
     }
 
+    @Test fun buttonLooks() {
+        // Small circles are exactly the pre-setting look, so switching to Circles restores it.
+        assertEquals(RemoteLook(fill = false, button = 56, corner = 28, gap = 12, pad = 16), remoteLook(REMOTE_CIRCLES, 0))
+        assertEquals(28, remoteLook(REMOTE_CIRCLES, 2).padCorner)
+        val fill = remoteLook(REMOTE_FILL, 1)
+        assertTrue(fill.fill)
+        assertEquals(72, fill.button)
+        val keypad = remoteLook(REMOTE_KEYPAD, 2)
+        assertTrue(keypad.fill)
+        assertEquals(96 to 8, keypad.button to keypad.corner)
+        assertEquals(remoteLook(REMOTE_FILL, 2), remoteLook(99, 7)) // unknown values fall back to fill, size clamps
+    }
+
     @Test fun swipeNeedsAStepAndPicksTheBiggerAxis() {
         assertNull(swipeDirection(20f, -10f, 28f))
         assertEquals("right", swipeDirection(30f, 10f, 28f))

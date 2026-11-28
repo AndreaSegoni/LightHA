@@ -97,6 +97,14 @@ class Settings(private val prefs: SharedPreferences) {
     var intercomPairs by string("intercom_pairs", "{}")
     /** What other tablets see in their call list. */
     var intercomName by string("intercom_name", android.os.Build.MODEL)
+    /** How remote-card buttons look: [REMOTE_FILL], [REMOTE_CIRCLES] or [REMOTE_KEYPAD]. See [remoteLook]. */
+    var remoteStyle by int("remote_style", REMOTE_FILL)
+    /** Remote button size: 0 small, 1 medium, 2 large. */
+    var remoteSize by int("remote_size", 1)
+    /** Dashboard columns on this tablet: 0 = as many as fit (each at least 300dp), else exactly 1..4. */
+    var dashColumns by int("dash_columns", 0)
+    /** Tighter gaps between dashboard sections and cards. */
+    var dashCompact by bool("dash_compact", false)
     /** Empty = no PIN. */
     var pin by string("pin", "")
     private var hidden by string("hidden_views", "")

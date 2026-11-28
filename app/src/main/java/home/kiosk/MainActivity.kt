@@ -798,11 +798,13 @@ private fun ViewPage(cfg: JSONObject, view: Int, ctx: CardContext, editsFor: (In
         viewBackground(viewsOf(cfg).getOrNull(view))?.let { (url, alpha) ->
             rememberImage(url)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = alpha) }
         }
+        val settings = LocalSettings.current
+        val gap = if (settings.dashCompact) 8.dp else 16.dp
         LazyVerticalStaggeredGrid(
-            columns = StaggeredGridCells.Adaptive(300.dp),
-            contentPadding = PaddingValues(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalItemSpacing = 16.dp,
+            columns = settings.dashColumns.let { if (it in 1..4) StaggeredGridCells.Fixed(it) else StaggeredGridCells.Adaptive(300.dp) },
+            contentPadding = PaddingValues(if (settings.dashCompact) 10.dp else 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalItemSpacing = gap,
             modifier = Modifier.fillMaxSize(),
         ) {
             item(span = StaggeredGridItemSpan.FullLine) { Badges(badgesOf(cfg, view), ctx) }
@@ -819,9 +821,10 @@ class SectionEdits(val move: (Int, Int) -> Unit, val remove: (Int) -> Unit, val 
 @Composable
 private fun Section(cards: List<JSONObject>, ctx: CardContext, edit: SectionEdits?) {
     val shown = if (edit != null) cards else cards.filter { visible(it, ctx.states) && !isPopup(it) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val gap = if (LocalSettings.current.dashCompact) 6.dp else 12.dp
+    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
         packRows(shown).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                 row.forEach { card ->
                     Box(Modifier.weight(widthOf(card).toFloat())) {
                         if (edit == null) CardView(card, ctx) else {

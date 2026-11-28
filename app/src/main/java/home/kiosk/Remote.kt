@@ -61,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
@@ -152,36 +153,73 @@ fun customAction(card: JSONObject, name: String): JSONObject? =
 /** null or a blank name in rows: an empty, button-sized slot, as universal-remote-card leaves it. */
 fun isGap(items: JSONArray, i: Int) = items.isNull(i) || (items.opt(i) as? String)?.isBlank() == true
 
+// ---- pure: button look, from Settings → Appearance (unit-tested) ----
+
+const val REMOTE_FILL = 0
+const val REMOTE_CIRCLES = 1
+const val REMOTE_KEYPAD = 2
+
+/**
+ * [fill] = buttons share the row's width; else they keep their own size and spread out.
+ * Sizes in dp: [button] height, [corner] radius, [gap] between buttons, [pad] inside the card.
+ */
+data class RemoteLook(val fill: Boolean, val button: Int, val corner: Int, val gap: Int, val pad: Int) {
+    /** The touchpad never rounds more than it did before styles existed. */
+    val padCorner get() = minOf(corner, 28)
+}
+
+/** [style] is REMOTE_FILL/CIRCLES/KEYPAD; [size] 0 small, 1 medium, 2 large. Small circles are the original look. */
+fun remoteLook(style: Int, size: Int): RemoteLook {
+    val h = listOf(56, 72, 96)[size.coerceIn(0, 2)]
+    return when (style) {
+        REMOTE_CIRCLES -> RemoteLook(fill = false, button = h, corner = h / 2, gap = 12, pad = 16)
+        REMOTE_KEYPAD -> RemoteLook(fill = true, button = h, corner = 8, gap = 6, pad = 8)
+        else -> RemoteLook(fill = true, button = h, corner = 18, gap = 12, pad = 16)
+    }
+}
+
 // ---- UI ----
 
 @Composable
 fun RemoteCard(card: JSONObject, ctx: CardContext) {
     var typing by remember { mutableStateOf(false) }
+    val settings = LocalSettings.current
+    val look = remoteLook(settings.remoteStyle, settings.remoteSize)
+    val h = look.button.dp
     val rows = card.optJSONArray("rows") ?: JSONArray("""[["back","home","menu"],["touchpad"],["volume_down","play_pause","volume_up"]]""")
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(look.pad.dp),
+        verticalArrangement = Arrangement.spacedBy(look.gap.dp), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         (0 until rows.length()).forEach { r ->
             val row = rows.optJSONArray(r)
             if (row == null || (0 until row.length()).all { isGap(row, it) }) {
-                if (row != null || isGap(rows, r)) Spacer(Modifier.height(56.dp)) // a blank row, one button tall
+                if (row != null || isGap(rows, r)) Spacer(Modifier.height(h)) // a blank row, one button tall
                 return@forEach
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            // Next to a touchpad, buttons keep their own size so the pad gets the rest of the row.
+            val fill = look.fill && (0 until row.length()).none { (row.opt(it) as? String)?.let { n -> isTouchpad(card, n) } == true }
+            Row(
+                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (fill) Arrangement.spacedBy(look.gap.dp) else Arrangement.SpaceEvenly,
+            ) {
+                val slot = if (fill) Modifier.weight(1f) else Modifier
                 (0 until row.length()).forEach { i ->
                     val item = row.opt(i)
                     when {
-                        isGap(row, i) -> Spacer(Modifier.size(56.dp))
-                        item is JSONArray -> Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        isGap(row, i) -> Spacer(slot.height(h).widthIn(min = h))
+                        item is JSONArray -> Column(slot, verticalArrangement = Arrangement.spacedBy(look.gap.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             (0 until item.length()).forEach { j ->
-                                if (isGap(item, j)) Spacer(Modifier.size(56.dp)) else Element(card, item.optString(j), ctx) { typing = true }
+                                if (isGap(item, j)) Spacer(Modifier.size(h)) else Element(card, item.optString(j), ctx, look, fill) { typing = true }
                             }
                         }
                         // The touchpad takes whatever width the row's other items leave, like it does in HA.
-                        item is String && isTouchpad(card, item) -> Box(Modifier.weight(1f).padding(end = 12.dp)) { Element(card, item, ctx) { typing = true } }
-                        item is String -> Element(card, item, ctx) { typing = true }
-                        else -> Spacer(Modifier.size(56.dp))
+                        item is String && isTouchpad(card, item) ->
+                            Box(Modifier.weight(1f).padding(end = if (look.fill) 0.dp else 12.dp)) { Element(card, item, ctx, look, fill) { typing = true } }
+                        item is String && drawn(card, item) ->
+                            Box(slot) { Element(card, item, ctx, look, fill) { typing = true } }
+                        item is String -> {} // a name this platform doesn't have: HA skips it too
+                        else -> Spacer(slot.height(h).widthIn(min = h))
                     }
                 }
             }
@@ -191,17 +229,17 @@ fun RemoteCard(card: JSONObject, ctx: CardContext) {
 }
 
 @Composable
-private fun Element(card: JSONObject, name: String, ctx: CardContext, onType: () -> Unit) {
+private fun Element(card: JSONObject, name: String, ctx: CardContext, look: RemoteLook, fill: Boolean, onType: () -> Unit) {
     val custom = customAction(card, name)
     when {
-        isTouchpad(card, name) -> Touchpad(card, custom, ctx)
-        custom == null && name in setOf("keyboard", "textbox") -> RemoteButton(Icons.Rounded.Keyboard, null, onTap = onType)
+        isTouchpad(card, name) -> Touchpad(card, custom, ctx, look.padCorner)
+        custom == null && name in setOf("keyboard", "textbox") -> RemoteButton(Icons.Rounded.Keyboard, null, look, fill, onTap = onType)
         custom != null -> {
             val tap = remoteAct(card, custom.optJSONObject("tap_action"))
             val holdJson = custom.optJSONObject("hold_action")
             val repeat = holdJson?.optString("action") == "repeat"
             RemoteButton(
-                iconFor(custom.optString("icon"), name), name.takeIf { iconFor(custom.optString("icon"), name) == null },
+                iconFor(custom.optString("icon"), name), name.takeIf { iconFor(custom.optString("icon"), name) == null }, look, fill,
                 onTap = ctx.runner(tap, null) ?: {},
                 onHold = if (repeat) null else holdJson?.let { ctx.runner(remoteAct(card, it), null) },
                 onDoubleTap = custom.optJSONObject("double_tap_action")?.let { ctx.runner(remoteAct(card, it), null) },
@@ -210,7 +248,7 @@ private fun Element(card: JSONObject, name: String, ctx: CardContext, onType: ()
         }
         else -> {
             val svc = defaultKeyService(card, name) ?: return
-            RemoteButton(iconFor("", name), name.takeIf { iconFor("", name) == null }, onTap = { run(svc, ctx) }, repeat = name.startsWith("volume_") && name != "volume_mute")
+            RemoteButton(iconFor("", name), name.takeIf { iconFor("", name) == null }, look, fill, onTap = { run(svc, ctx) }, repeat = name.startsWith("volume_") && name != "volume_mute")
         }
     }
 }
@@ -220,6 +258,10 @@ private fun run(act: Act, ctx: CardContext) { ctx.runner(act, null)?.invoke() }
 private fun isTouchpad(card: JSONObject, name: String) =
     customAction(card, name).let { it?.optString("type") == "touchpad" || (it == null && name == "touchpad") }
 
+/** Whether [Element] draws anything for [name] (so an unknown name takes no space in a filled row). */
+private fun drawn(card: JSONObject, name: String) =
+    customAction(card, name) != null || name in setOf("touchpad", "keyboard", "textbox") || defaultKeyService(card, name) != null
+
 /** Which way a swipe went, once it has travelled [step] px; null until then. */
 fun swipeDirection(dx: Float, dy: Float, step: Float): String? = when {
     abs(dx) < step && abs(dy) < step -> null
@@ -227,11 +269,11 @@ fun swipeDirection(dx: Float, dy: Float, step: Float): String? = when {
     else -> if (dy > 0) "down" else "up"
 }
 
-/** Round button; [repeat] re-fires every 150 ms while held (universal-remote-card's `hold_action: repeat`). */
+/** A remote button styled by [look]; [fill] stretches it across its slot. [repeat] re-fires every 150 ms while held (universal-remote-card's `hold_action: repeat`). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RemoteButton(
-    icon: ImageVector?, label: String?, onTap: () -> Unit,
+    icon: ImageVector?, label: String?, look: RemoteLook, fill: Boolean, onTap: () -> Unit,
     onHold: (() -> Unit)? = null, onDoubleTap: (() -> Unit)? = null, repeat: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
@@ -246,12 +288,18 @@ private fun RemoteButton(
         }
     } else Modifier.combinedClickable(onClick = onTap, onLongClick = onHold, onDoubleClick = onDoubleTap)
 
+    val h = look.button
     Box(
-        Modifier.widthIn(min = 56.dp).height(56.dp).clip(RoundedCornerShape(28.dp)).background(Chip).then(gesture).padding(horizontal = if (icon == null) 18.dp else 0.dp),
+        (if (fill) Modifier.fillMaxWidth() else Modifier.widthIn(min = h.dp)).height(h.dp).clip(RoundedCornerShape(look.corner.dp)).background(Chip).then(gesture)
+            .padding(horizontal = if (icon != null) 0.dp else if (fill) 8.dp else 18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) Icon(icon, label, tint = Color.White, modifier = Modifier.size(26.dp))
-        else Text(label.orEmpty().replaceFirstChar { it.uppercase() }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        // 26dp icon and 15sp text at the original 56dp, growing with the button.
+        if (icon != null) Icon(icon, label, tint = Color.White, modifier = Modifier.size((h * 26 / 56).dp))
+        else Text(
+            label.orEmpty().replaceFirstChar { it.uppercase() }, color = Color.White, fontSize = (15 + (h - 56) / 10).sp,
+            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -261,7 +309,7 @@ private fun RemoteButton(
  * An arrow flashes on each key so you can see it registered.
  */
 @Composable
-private fun Touchpad(card: JSONObject, custom: JSONObject?, ctx: CardContext) {
+private fun Touchpad(card: JSONObject, custom: JSONObject?, ctx: CardContext, corner: Int) {
     fun dirAct(dir: String) = custom?.optJSONObject(dir)?.optJSONObject("tap_action")?.let { remoteAct(card, it) } ?: defaultKeyService(card, dir) ?: Act.None
     fun repeats(dir: String) = custom == null || custom.optJSONObject(dir)?.optJSONObject("hold_action")?.optString("action") == "repeat"
     val center = custom?.optJSONObject("tap_action")?.let { remoteAct(card, it) } ?: defaultKeyService(card, "center") ?: Act.None
@@ -272,7 +320,7 @@ private fun Touchpad(card: JSONObject, custom: JSONObject?, ctx: CardContext) {
     fun press(dir: String) { run(dirAct(dir), ctx); flash = dir to System.nanoTime() }
 
     Box(
-        Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(28.dp)).background(Chip)
+        Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(corner.dp)).background(Chip)
             .pointerInput(card) {
                 awaitEachGesture {
                     val down = awaitFirstDown()

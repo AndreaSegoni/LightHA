@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -118,6 +119,11 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                     Icons.Rounded.Dashboard, PAGE_DASHBOARD,
                     (dashboards.firstOrNull { it.urlPath == dashboard }?.title ?: "Default") + (config?.let { " · ${viewsOf(it).size} views" } ?: ""),
                 ) { page = PAGE_DASHBOARD }
+                PageRow(
+                    Icons.Rounded.Palette, PAGE_APPEARANCE,
+                    listOf("Fill", "Circles", "Keypad")[settings.remoteStyle.coerceIn(0, 2)] + " remote buttons · " +
+                        if (settings.dashColumns in 1..4) "${settings.dashColumns} columns" else "Auto columns",
+                ) { page = PAGE_APPEARANCE }
                 PageRow(
                     Icons.Rounded.LightMode, PAGE_SCREEN,
                     listOfNotNull(
@@ -501,6 +507,32 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 )
             }
 
+            if (page == PAGE_APPEARANCE) Group("Remote buttons") {
+                Text("Style", color = Color.White, fontSize = 15.sp)
+                Choices(listOf(REMOTE_FILL to "Fill the row", REMOTE_CIRCLES to "Circles", REMOTE_KEYPAD to "Keypad"), settings.remoteStyle) { settings.remoteStyle = it }
+                Text("Size", color = Color.White, fontSize = 15.sp)
+                Choices(listOf(0 to "Small", 1 to "Medium", 2 to "Large"), settings.remoteSize) { settings.remoteSize = it }
+                Text(
+                    when (settings.remoteStyle) {
+                        REMOTE_CIRCLES -> "Round buttons spread across each row. Small is the original look."
+                        REMOTE_KEYPAD -> "Square keys edge to edge with tight gaps, like a physical remote."
+                        else -> "Buttons stretch to share each row's width."
+                    } + " Applies to universal-remote-card remotes on this tablet only.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
+            if (page == PAGE_APPEARANCE) Group("Dashboard layout") {
+                Text("Columns", color = Color.White, fontSize = 15.sp)
+                Choices(listOf(0 to "Auto", 1 to "1", 2 to "2", 3 to "3", 4 to "4"), settings.dashColumns) { settings.dashColumns = it }
+                Toggle("Compact spacing", settings.dashCompact) { settings.dashCompact = it }
+                Text(
+                    "Auto fits as many columns as the screen has room for. A set number stretches each dashboard section to fill its share " +
+                        "of the width. Only changes this tablet; the dashboard in Home Assistant stays the same.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
             if (page == PAGE_TABLET) Group("Editing & security") {
                 Toggle("Allow editing dashboards on this tablet", settings.allowTabletEditing) { settings.allowTabletEditing = it }
                 var settingPin by remember { mutableStateOf(false) }
@@ -526,6 +558,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
 
 private const val PAGE_HA = "Home Assistant"
 private const val PAGE_DASHBOARD = "Dashboard"
+private const val PAGE_APPEARANCE = "Appearance"
 private const val PAGE_SCREEN = "Screen"
 private const val PAGE_VOICE = "Voice"
 private const val PAGE_INTERCOM = "Intercom"
