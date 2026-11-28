@@ -457,7 +457,7 @@ fun IframeCard(card: JSONObject) {
     if (open) Dialog({ open = false }, DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Bg)) {
             AndroidView(
-                factory = { WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(url) } },
+                factory = { fullWebView(it, url) },
                 onRelease = { it.destroy() },
                 modifier = Modifier.fillMaxSize(),
             )

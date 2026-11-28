@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
@@ -132,6 +133,16 @@ fun saverOffset(minute: Long, width: Float, height: Float): Pair<Float, Float> {
 }
 
 /**
+ * A WebView that fills its parent. AndroidView defaults to WRAP_CONTENT, which makes Chromium
+ * size the viewport to 0 so CSS `100vh`/`100dvh` is 0 (ImmichFrame then shows only the blur).
+ */
+@SuppressLint("SetJavaScriptEnabled")
+fun fullWebView(context: android.content.Context, url: String) = WebView(context).apply {
+    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(url)
+}
+
+/**
  * The screensaver. [style] 0 and 1: black screen with a dim clock (and [weather] for 1) that moves each minute.
  * 2: the page at [url] full screen, for photo frames like ImmichFrame. Any tap wakes.
  */
@@ -144,7 +155,7 @@ fun Screensaver(style: Int, url: String, weather: Entity?, onWake: () -> Unit) {
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         if (style == 2 && url.isNotBlank()) AndroidView(
-            factory = { WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(url) } },
+            factory = { fullWebView(it, url) },
             onRelease = { it.destroy() },
             modifier = Modifier.fillMaxSize(),
         ) else {
