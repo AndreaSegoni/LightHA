@@ -342,6 +342,18 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 Toggle("Start after reboot", boot) { KioskComponents.setStartOnBoot(context, it); boot = it }
             }
 
+            if (page == PAGE_TABLET) Group("Updates") {
+                Toggle("Update LightHA by itself", settings.selfUpdate) { settings.selfUpdate = it }
+                var owner by remember { mutableStateOf(Updater.silent(context)) }
+                // Set with adb (dpm set-device-owner); this is the only way back out short of a factory reset.
+                if (owner) Toggle("Install without asking (device owner)", true) { Updater.releaseOwner(context); owner = Updater.silent(context) }
+                Text(
+                    if (owner) "Checks GitHub every 6 hours and installs new releases without asking (LightHA is device owner). Home Assistant can also start a check with command_update."
+                    else "Home Assistant can start a check with command_update; Android asks before installing. For tablets too old for Obtainium.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
             if (page == PAGE_TABLET) Group("Sensors") {
                 Toggle("Report this tablet to Home Assistant", settings.reportSensors) { settings.reportSensors = it }
                 Text(

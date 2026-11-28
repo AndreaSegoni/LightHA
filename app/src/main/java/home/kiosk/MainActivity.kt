@@ -120,6 +120,10 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("kiosk", Context.MODE_PRIVATE)
         settings = Settings(prefs)
         applyWindow()
+        // Device owner installs without asking, so keep up with releases on our own. Others update from HA (command_update) or Obtainium.
+        if (Updater.silent(this)) lifecycleScope.launch {
+            while (true) { if (settings.selfUpdate) Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }); delay(6 * 3_600_000L) }
+        }
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
@@ -329,6 +333,7 @@ class MainActivity : ComponentActivity() {
             "command_launch_app" -> packageManager.getLaunchIntentForPackage(data.optString("package_name"))
                 ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: Log.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
             "command_reload" -> recreate()
+            "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }) }
             "TTS" -> voice?.say(data.optString("tts_text"), settings.voicePipeline)
         }
         // HA's own "timer finished" notification for timers started by voice on this tablet.
