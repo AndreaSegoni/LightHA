@@ -88,7 +88,7 @@ fun MediaCard(card: JSONObject, ctx: CardContext) {
         if (active) {
             Box(Modifier.fillMaxWidth().height(200.dp).clickable { hold?.invoke() }) {
                 Art(e)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x33000000), Color(0xEE17191E)))))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x33000000), CardBg.copy(alpha = 0.93f)))))
                 Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
                     Text(e.attributes.text("media_title").ifEmpty { e.name }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(

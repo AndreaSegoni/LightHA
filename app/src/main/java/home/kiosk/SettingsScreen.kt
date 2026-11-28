@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.clickable
@@ -121,7 +123,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 ) { page = PAGE_DASHBOARD }
                 PageRow(
                     Icons.Rounded.Palette, PAGE_APPEARANCE,
-                    listOf("Fill", "Circles", "Keypad")[settings.remoteStyle.coerceIn(0, 2)] + " remote buttons · " +
+                    "${paletteAt(settings.themePalette).name}, ${ACCENTS.getOrElse(settings.themeAccent) { ACCENTS[0] }.first.lowercase()} · " +
+                        listOf("Fill", "Circles", "Keypad")[settings.remoteStyle.coerceIn(0, 2)] + " buttons · " +
                         if (settings.dashColumns in 1..4) "${settings.dashColumns} columns" else "Auto columns",
                 ) { page = PAGE_APPEARANCE }
                 PageRow(
@@ -507,6 +510,17 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 )
             }
 
+            if (page == PAGE_APPEARANCE) Group("Theme") {
+                Text("Background", color = Color.White, fontSize = 15.sp)
+                Choices(PALETTES.mapIndexed { i, p -> i to p.name }, settings.themePalette) { settings.themePalette = it }
+                Text("Accent", color = Color.White, fontSize = 15.sp)
+                Swatches(ACCENTS.map { it.second }, settings.themeAccent) { settings.themeAccent = it }
+                Text(
+                    "Graphite and Amber are the original look. Black suits screens that glow in a dark room. Changes show right away.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
             if (page == PAGE_APPEARANCE) Group("Remote buttons") {
                 Text("Style", color = Color.White, fontSize = 15.sp)
                 Choices(listOf(REMOTE_FILL to "Fill the row", REMOTE_CIRCLES to "Circles", REMOTE_KEYPAD to "Keypad"), settings.remoteStyle) { settings.remoteStyle = it }
@@ -640,6 +654,20 @@ private fun TimeRow(label: String, minute: Int, set: (Int) -> Unit) {
     ) {
         Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Text("%02d:%02d".format(minute / 60, minute % 60), color = Color.White, fontSize = 17.sp)
+    }
+}
+
+/** Colour dots; the selected one gets a white ring. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Swatches(colors: List<Color>, selected: Int, pick: (Int) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        colors.forEachIndexed { i, c ->
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable { pick(i) }.border(3.dp, if (i == selected) Color.White else Color.Transparent, CircleShape)
+                    .padding(6.dp).clip(CircleShape).background(c),
+            )
+        }
     }
 }
 

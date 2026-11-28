@@ -103,6 +103,10 @@ class Settings(private val prefs: SharedPreferences) {
     var remoteSize by int("remote_size", 1)
     /** Dashboard columns on this tablet: 0 = as many as fit (each at least 300dp), else exactly 1..4. */
     var dashColumns by int("dash_columns", 0)
+    /** Background shades: an index into [PALETTES]; 0 = the original graphite. */
+    var themePalette by int("theme_palette", 0)
+    /** Accent colour: an index into [ACCENTS]; 0 = the original amber. */
+    var themeAccent by int("theme_accent", 0)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
     /** Empty = no PIN. */
