@@ -17,7 +17,10 @@ Your HA dashboard is the source of truth. Edit it in HA on your phone, or on the
 - **Live reload.** The app listens for HA's `lovelace_updated` event, so a save from anywhere updates the tablet.
 - **Multiple views.** Each view gets a tab, and you can swipe between them. Subviews and `navigate` actions work, the app reopens on the last view, and it can return to the first view after a set idle time.
 - **Universal remote card**, drawn natively. It honours your `rows` and `custom_actions`, supports hold-to-repeat, has a swipe touchpad and text entry, and sends keys the right way per platform: Fire TV through `androidtv.adb_command`, Apple TV and Android TV through `remote.send_command`.
-- **On-tablet settings** (gear icon): a list of categories (Home Assistant, Dashboard, Screen, Voice, Intercom, This tablet), each showing what's set and opening its own page. They cover the HA address and sign-in (account or long-lived token), dashboard, which views show (all are on by default), the return-to-first-view timer, keep screen on, fullscreen, brightness, tablet editing on/off, and an optional PIN for settings and editing.
+- **On-tablet settings** (gear icon): a list of categories (Home Assistant, Dashboard, Appearance, Screen, Voice, Intercom, This tablet), each showing what's set and opening its own page. They cover the HA address and sign-in (account or long-lived token), dashboard, which views show (all are on by default), the return-to-first-view timer, keep screen on, fullscreen, brightness, tablet editing on/off, and an optional PIN for settings and editing.
+- **Appearance** (Settings → Appearance), per tablet:
+  - Remote buttons: **Fill the row** (the default; buttons share each row's width), **Circles** (small is the original look), or **Keypad** (square keys edge to edge), each in small, medium or large.
+  - Dashboard layout: **Auto** columns (as many as fit, each at least 300dp) or a fixed 1–4, plus compact spacing. The dashboard in HA isn't changed.
 - **View backgrounds:** each view's HA background image, at its opacity.
 - **Kiosk mode** (Settings → Screen; home screen and start after reboot are under Settings → This tablet):
   - **Use as home screen:** the Home button and reboots open the dashboard.
