@@ -52,6 +52,8 @@ class Settings(private val prefs: SharedPreferences) {
     var mobileDeviceId by string("mobile_device_id", "")
     /** Count down this tablet's running Assist timers in the header. */
     var showTimers by bool("show_timers", true)
+    /** Self-update from GitHub releases (Updater.kt). */
+    var selfUpdate by bool("self_update", true)
     /** Mic button in the header for push-to-talk Assist. */
     var voiceButton by bool("voice_button", false)
     /** On-tablet wake word: an id from [WAKE_WORDS], or [WakeCatalog.PREFIX] + a downloaded slug; empty = off. */
