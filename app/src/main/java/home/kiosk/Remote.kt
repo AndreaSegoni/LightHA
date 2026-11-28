@@ -9,10 +9,13 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -198,9 +201,11 @@ fun RemoteCard(card: JSONObject, ctx: CardContext) {
                 return@forEach
             }
             // Next to a touchpad, buttons keep their own size so the pad gets the rest of the row.
-            val fill = look.fill && (0 until row.length()).none { (row.opt(it) as? String)?.let { n -> isTouchpad(card, n) } == true }
+            val hasPad = (0 until row.length()).any { (row.opt(it) as? String)?.let { n -> isTouchpad(card, n) } == true }
+            val fill = look.fill && !hasPad
             Row(
-                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                // With a touchpad, the row is as tall as its tallest item (e.g. a stack of volume buttons) and the pad matches it.
+                Modifier.fillMaxWidth().then(if (hasPad) Modifier.height(IntrinsicSize.Min) else Modifier), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (fill) Arrangement.spacedBy(look.gap.dp) else Arrangement.SpaceEvenly,
             ) {
                 val slot = if (fill) Modifier.weight(1f) else Modifier
@@ -215,7 +220,7 @@ fun RemoteCard(card: JSONObject, ctx: CardContext) {
                         }
                         // The touchpad takes whatever width the row's other items leave, like it does in HA.
                         item is String && isTouchpad(card, item) ->
-                            Box(Modifier.weight(1f).padding(end = if (look.fill) 0.dp else 12.dp)) { Element(card, item, ctx, look, fill) { typing = true } }
+                            Box(Modifier.weight(1f).padding(end = look.gap.dp)) { Element(card, item, ctx, look, fill) { typing = true } }
                         item is String && drawn(card, item) ->
                             Box(slot) { Element(card, item, ctx, look, fill) { typing = true } }
                         item is String -> {} // a name this platform doesn't have: HA skips it too
@@ -320,7 +325,7 @@ private fun Touchpad(card: JSONObject, custom: JSONObject?, ctx: CardContext, co
     fun press(dir: String) { run(dirAct(dir), ctx); flash = dir to System.nanoTime() }
 
     Box(
-        Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(corner.dp)).background(Chip)
+        Modifier.fillMaxWidth().heightIn(min = 220.dp).fillMaxHeight().clip(RoundedCornerShape(corner.dp)).background(Chip)
             .pointerInput(card) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
