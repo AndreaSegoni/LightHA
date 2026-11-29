@@ -45,7 +45,7 @@ data class Battery(val percent: Int, val pluggedIn: Boolean, val tempC: Int) {
  * Reports the tablet's sensors through HA's mobile_app integration, the way the Companion app does. The tablet
  * shows up as a device, any account can do it (no admin needed), and the entities survive HA restarts.
  */
-class MobileApp(private val ha: HaClient, private val settings: Settings) {
+class MobileApp(private val ha: HaClient, private val settings: Settings, private val androidId: String?) {
     private val lock = Mutex()
     private val registered = mutableSetOf<String>()
 
@@ -85,7 +85,8 @@ class MobileApp(private val ha: HaClient, private val settings: Settings) {
         .put("app_data", JSONObject().put("push_websocket_channel", true))
 
     private suspend fun registerDevice() {
-        val body = device().put("device_id", UUID.randomUUID().toString()).put("app_id", BuildConfig.APPLICATION_ID)
+        settings.mobileRegistrationId = registrationId(androidId, settings.mobileRegistrationId)
+        val body = device().put("device_id", settings.mobileRegistrationId).put("app_id", BuildConfig.APPLICATION_ID)
             .put("app_name", "LightHA").put("os_name", "Android").put("supports_encryption", false)
         settings.mobileWebhook = JSONObject(ha.postJson("/api/mobile_app/registrations", body)).getString("webhook_id")
         settings.mobileDeviceId = ""
@@ -100,6 +101,14 @@ class MobileApp(private val ha: HaClient, private val settings: Settings) {
     }
 
     companion object {
+        /**
+         * The same id every time this tablet registers, so HA replaces or updates its one Mobile App entry instead
+         * of adding another. Android's ANDROID_ID survives app updates and reinstalls; the saved id covers tablets
+         * that don't have one.
+         */
+        fun registrationId(androidId: String?, saved: String): String =
+            androidId?.takeIf { it.isNotBlank() } ?: saved.ifEmpty { UUID.randomUUID().toString() }
+
         /** The device behind this tablet's sensors: mobile_app prefixes each sensor's unique_id with the webhook id. */
         fun deviceIdFor(entities: JSONArray, webhook: String): String? = (0 until entities.length())
             .map { entities.getJSONObject(it) }

@@ -31,6 +31,14 @@ class MobileAppTest {
         assertEquals(null, MobileApp.deviceIdFor(list, "zzz"))
     }
 
+    @Test fun registersWithTheSameIdEveryTime() {
+        assertEquals("a1b2", MobileApp.registrationId("a1b2", ""))
+        assertEquals("a1b2", MobileApp.registrationId("a1b2", "saved"))
+        assertEquals("saved", MobileApp.registrationId(null, "saved"))
+        assertEquals("saved", MobileApp.registrationId("", "saved"))
+        assertTrue(MobileApp.registrationId(null, "").isNotEmpty())
+    }
+
     @Test fun reregisterWhenHaForgotWebhookOrSensor() {
         assertTrue(MobileApp.needsRegistering(""))
         assertTrue(MobileApp.needsRegistering("""{"charger":{"success":false,"error":{"code":"not_registered","message":"x"}}}"""))

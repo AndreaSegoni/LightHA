@@ -50,6 +50,8 @@ class Settings(private val prefs: SharedPreferences) {
     var mobileWebhook by string("mobile_webhook", "")
     /** HA's device registry id for this tablet, so Assist timers know where to ring; empty = not looked up yet. */
     var mobileDeviceId by string("mobile_device_id", "")
+    /** The device_id this tablet last registered with; see [MobileApp.registrationId]. */
+    var mobileRegistrationId by string("mobile_registration_id", "")
     /** Count down this tablet's running Assist timers in the header. */
     var showTimers by bool("show_timers", true)
     /** Self-update from GitHub releases (Updater.kt). */
