@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { settings.cameraMotion to settings.motionCamera }.collect { applyMotion() } }
 
         // Sensors go to HA when switched on; everything known so far is resent after each (re)connect.
-        mobile = MobileApp(ha, settings)
+        mobile = MobileApp(ha, settings, android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID))
         lifecycleScope.launch {
             combine(ha.status, snapshotFlow { settings.reportSensors }) { s, on -> s == Status.CONNECTED && on }
                 .distinctUntilChanged()
