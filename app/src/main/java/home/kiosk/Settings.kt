@@ -101,6 +101,8 @@ class Settings(private val prefs: SharedPreferences) {
     var espSatellite by bool("esp_satellite", false)
     /** Random seed for the satellite's name and MAC on tablets without an ANDROID_ID; kept so they don't change. */
     var espSeed by string("esp_seed", "")
+    /** The satellite's Noise encryption key as base64: HA hands it over by itself when it adds the tablet. Empty = not encrypted yet. Only "Reset encryption" clears it, turning the satellite off doesn't. */
+    var espNoiseKey by string("esp_noise_key", "")
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */
     var assistantCharacter by bool("assistant_character", false)
     /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE] or [ASSISTANT_ORB]. */

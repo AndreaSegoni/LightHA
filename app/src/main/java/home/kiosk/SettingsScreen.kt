@@ -102,9 +102,10 @@ private fun siteLocalIp(): String = runCatching {
 
 /** Full-screen on-tablet settings. [onReconnect] restarts the HA connection after URL/token changes. */
 @Composable
-fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: StateFlow<EspStatus>, onReconnect: () -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: StateFlow<EspStatus>, onReconnect: () -> Unit, onResetEncryption: () -> Unit, onClose: () -> Unit) {
     val status by ha.status.collectAsStateWithLifecycle()
     val espStatus by esp.collectAsStateWithLifecycle()
+    var confirmReset by remember { mutableStateOf(false) }
     val states by ha.states.collectAsStateWithLifecycle()
     val config by lovelace.config.collectAsStateWithLifecycle()
     val dashboard by lovelace.urlPath.collectAsStateWithLifecycle()
@@ -497,18 +498,30 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
 
             if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Voice satellite (experimental)") {
                 Toggle("Act as an ESPHome voice satellite", settings.espSatellite) { settings.espSatellite = it }
-                Text("Home Assistant adds this tablet as an ESPHome voice device, the same kind as the Voice Preview Edition. Voice then goes through that device. Experimental: the connection isn't encrypted yet, so only turn it on at home.", color = TextDim, fontSize = 13.sp)
+                Text("Home Assistant adds this tablet as an ESPHome voice device, the same kind as the Voice Preview Edition. Voice then goes through that device.", color = TextDim, fontSize = 13.sp)
                 if (settings.espSatellite) {
                     Text(when (val s = espStatus) {
                         EspStatus.Off, EspStatus.Waiting -> "Waiting for Home Assistant"
                         is EspStatus.Connected -> "Connected to Home Assistant"
                         is EspStatus.Failed -> s.reason
                     }, color = Amber, fontSize = 15.sp)
+                    val encrypted = settings.espNoiseKey.isNotEmpty()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (encrypted) "Encrypted" else "Not encrypted yet (Home Assistant sets this up automatically)", color = if (encrypted) Amber else TextDim, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        if (encrypted) OutlinedButton(onClick = { confirmReset = true }) { Text("Reset encryption") }
+                    }
                     val ip = remember { siteLocalIp() }
-                    Text("In Home Assistant: Settings > Devices & services > Add integration > ESPHome. Host: $ip, port 6053.", color = TextDim, fontSize = 13.sp)
+                    Text("In Home Assistant, the tablet should appear under Settings > Devices & services as \"Discovered\": click Add. If it doesn't, add the ESPHome integration yourself with Host: $ip and port 6053. Encryption is set up automatically.", color = TextDim, fontSize = 13.sp)
                     Text("The assistant used in this mode is picked on the new device's page in Home Assistant.", color = TextDim, fontSize = 13.sp)
                 }
             }
+            if (confirmReset) AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("Reset encryption?") },
+                text = { Text("Home Assistant will need to re-confirm this tablet. Only do this if you removed it from Home Assistant or it can't connect.") },
+                confirmButton = { TextButton(onClick = { confirmReset = false; onResetEncryption() }) { Text("Reset") } },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            )
 
             if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Assistant character") {
                 Toggle("Show an assistant character", settings.assistantCharacter) { settings.assistantCharacter = it }

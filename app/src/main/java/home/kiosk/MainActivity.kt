@@ -118,13 +118,28 @@ class MainActivity : ComponentActivity() {
 
     /** The ESPHome voice satellite; only listens while [Settings.espSatellite] is on. Built here so Settings can show its status. */
     val esp = EspServer(
-        identity = {
-            espIdentity(android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID),
-                settings.espSeed, Build.MODEL, Build.MANUFACTURER, BuildConfig.VERSION_NAME)
-        },
+        identity = ::espId,
         wakeWord = { settings.wakeWord.takeIf { it.isNotEmpty() }?.let { id -> wakePhrase()?.let { EspWakeWord(id, it) } } },
         log = { Log.i("EspServer", it) },
+        noiseKey = { espKeyFromText(settings.espNoiseKey) },
+        saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
+        keyChanged = ::announceEsp,
     )
+    private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
+
+    private fun espId() = espIdentity(android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID),
+        settings.espSeed, Build.MODEL, Build.MANUFACTURER, BuildConfig.VERSION_NAME)
+
+    /** (Re-)announces the satellite over mDNS while it's listening; the TXT records say whether a key is stored. */
+    private fun announceEsp() {
+        if (settings.espSatellite && esp.localPort != 0) mdns.register(espId(), esp.localPort, settings.espNoiseKey.isNotEmpty())
+    }
+
+    /** Settings > Reset encryption: forget the key, hang up on HA (which then asks to re-confirm the tablet) and announce as unencrypted. */
+    fun resetEspEncryption() {
+        settings.espNoiseKey = ""
+        lifecycleScope.launch(Dispatchers.IO) { esp.disconnectAll(); announceEsp() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,7 +159,7 @@ class MainActivity : ComponentActivity() {
         // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
         if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
             settings.espSeed = java.util.UUID.randomUUID().toString()
-        lifecycleScope.launch { snapshotFlow { settings.espSatellite }.collect { on -> withContext(Dispatchers.IO) { if (on) esp.start() else esp.stop() } } }
+        lifecycleScope.launch { snapshotFlow { settings.espSatellite }.collect { on -> withContext(Dispatchers.IO) { if (on) { esp.start(); announceEsp() } else { mdns.unregister(); esp.stop() } } } }
         // An Assist turn holds the mic, so a call coming in then gets "busy".
         val intercom = Intercom(this, lifecycleScope, settings, busy = { voice.state.value != null }, onRing = ::wakeScreen).also { this.intercom = it }
         lifecycleScope.launch { snapshotFlow { settings.intercomCall to settings.intercomReceive }.collect { intercom.apply(it.first, it.second) } }
@@ -290,6 +305,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         stopTimer()
         wake?.stop()
+        mdns.unregister()
         esp.stop()
         intercom?.apply(call = false, receive = false)
         unregisterReceiver(battery)
@@ -655,7 +671,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 
     if (showSettings) {
         BackHandler { showSettings = false }
-        SettingsScreen(settings, ha, lovelace, activity.esp.status, onReconnect, onClose = { showSettings = false })
+        SettingsScreen(settings, ha, lovelace, activity.esp.status, onReconnect, onResetEncryption = activity::resetEspEncryption, onClose = { showSettings = false })
         return
     }
     BackHandler(enabled = subview != null) { subview = null }
