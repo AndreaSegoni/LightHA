@@ -723,7 +723,12 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 
     val talking by voice.state.collectAsStateWithLifecycle()
     val level by voice.level.collectAsStateWithLifecycle()
-    talking?.let { VoiceOverlay(it, level, onClose = voice::stop) }
+    if (settings.assistantCharacter) AssistantOverlay(
+        talking, level, settings.assistantStyle, settings.assistantCorner, settings.assistantSize,
+        showIdle = settings.assistantShowIdle, hideIdle = saver,
+        canTalk = settings.voiceButton || settings.wakeWord.isNotEmpty(),
+        onTalk = { voice.start(settings.voicePipeline) }, onStop = voice::stop,
+    ) else talking?.let { VoiceOverlay(it, level, onClose = voice::stop) }
 
     if (dialing) {
         val peers by intercom.peers.collectAsStateWithLifecycle()
