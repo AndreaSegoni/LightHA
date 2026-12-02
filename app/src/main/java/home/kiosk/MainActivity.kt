@@ -196,7 +196,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             combine(ha.status, snapshotFlow { settings.reportSensors }) { s, on -> s == Status.CONNECTED && on }
                 .distinctUntilChanged()
-                .collect { if (it) send(sensors.values.toList()) }
+                .collect { if (it) send(sensors.values.filter { s -> settings.allowsSensor(s.id) }) }
         }
         registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         registerReceiver(screen, IntentFilter().apply {
