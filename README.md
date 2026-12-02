@@ -115,6 +115,7 @@ Every card type built into Home Assistant (all 70 in HA 2026.10) is drawn native
 | `heading`, stacks, `grid`, `conditional`, `entity-filter` | layout and filtering, including legacy `state_filter` and conditions |
 | `entities`, `entity`, `tile`, `button`, `light`, `sensor`, `thermostat`, `glance`, `toggle-group`, `shortcut`, `alert` | entity rows, glance cells, toggle chips |
 | `media-control` | media card |
+| `timer-list` (HA 2026.12) | live timers with countdown, progress, +1:00 / pause / cancel buttons and an add-timer dialog |
 | `weather-forecast`, `calendar`, `todo-list`, `shopping-list`, `markdown`, `clock` | forecast, event list or month grid, live to-do list, rendered text |
 | `history-graph`, `statistics-graph`, `statistic`, `gauge`, `distribution` | lines for numbers, coloured timelines for states, bars, gauges |
 | `picture`, `picture-entity`, `picture-glance`, `picture-elements` | images and camera snapshots with overlays and positioned elements |
