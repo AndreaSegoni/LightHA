@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       test_build:
-        description: "Test build: any branch, signed APK as a run artifact, no release"
+        description: "Test build: any branch, published as a pre-release (needs a versionName like 0.8.1-beta.1)"
         type: boolean
         default: false
 
@@ -45,13 +45,19 @@ jobs:
           signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           "$signer" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee certs.txt
           grep -q "CN=LightHA" certs.txt || { echo "::error::APK is not signed with the LightHA release key"; exit 1; }
-      - name: Test build artifact
+      # A published pre-release: Obtainium sees it only where "Include prereleases" is on, and the built-in
+      # updater reads /releases/latest, which skips pre-releases, so tablets on normal updates never get it.
+      - name: Test pre-release
         if: inputs.test_build
-        uses: actions/upload-artifact@v4
-        with:
-          name: LightHA-test-${{ github.sha }}
-          path: app/build/outputs/apk/release/app-release.apk
-          retention-days: 14
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          case "$v" in *-*) ;; *) echo "::error::test builds need a pre-release versionName like 0.8.1-beta.1"; exit 1;; esac
+          if gh release view "v$v" > /dev/null 2>&1; then echo "::error::v$v already exists; bump the beta number"; exit 1; fi
+          apk="LightHA-$v.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          gh release create "v$v" "$apk" --prerelease --latest=false --target "$GITHUB_SHA" --title "LightHA $v (test)" --notes "Test build from $GITHUB_REF_NAME. Not for the wall tablets."
       - name: Draft release
         if: ${{ !inputs.test_build }}
         env:
