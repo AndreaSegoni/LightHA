@@ -83,10 +83,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.json.JSONObject
 
 
-/** This tablet's first private IPv4 address, for the ESPHome setup text; "unknown" if it has none. Needs no permission. */
+/**
+ * This tablet's private IPv4 addresses for the ESPHome setup text: home network ones, plus a Tailscale one
+ * (100.64.0.0/10) labelled as such; "unknown" if it has none. Needs no permission.
+ */
 private fun siteLocalIp(): String = runCatching {
     java.net.NetworkInterface.getNetworkInterfaces().asSequence().flatMap { it.inetAddresses.asSequence() }
-        .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }?.hostAddress
+        .filterIsInstance<java.net.Inet4Address>()
+        .mapNotNull { a ->
+            val b = a.address
+            when {
+                a.isSiteLocalAddress -> a.hostAddress
+                b[0].toInt() and 0xFF == 100 && b[1].toInt() and 0xC0 == 64 -> "${a.hostAddress} (Tailscale)"
+                else -> null
+            }
+        }.joinToString(", ").ifEmpty { null }
 }.getOrNull() ?: "unknown"
 
 /** Full-screen on-tablet settings. [onReconnect] restarts the HA connection after URL/token changes. */
