@@ -97,6 +97,10 @@ class Settings(private val prefs: SharedPreferences) {
     var announceWakesScreen by bool("announce_wakes_screen", false)
     /** No chime after the wake word; the mic starts at once and buffers until HA is ready, so you can talk straight away. */
     var quickStart by bool("quick_start", false)
+    /** Experimental: listen for Home Assistant's ESPHome integration and take voice turns through it (see [EspServer]). Off = no socket. */
+    var espSatellite by bool("esp_satellite", false)
+    /** Random seed for the satellite's name and MAC on tablets without an ANDROID_ID; kept so they don't change. */
+    var espSeed by string("esp_seed", "")
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */
     var assistantCharacter by bool("assistant_character", false)
     /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE] or [ASSISTANT_ORB]. */

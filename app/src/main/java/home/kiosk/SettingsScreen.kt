@@ -27,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.clickable
@@ -82,10 +83,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.json.JSONObject
 
 
+/** This tablet's first private IPv4 address, for the ESPHome setup text; "unknown" if it has none. Needs no permission. */
+private fun siteLocalIp(): String = runCatching {
+    java.net.NetworkInterface.getNetworkInterfaces().asSequence().flatMap { it.inetAddresses.asSequence() }
+        .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }?.hostAddress
+}.getOrNull() ?: "unknown"
+
 /** Full-screen on-tablet settings. [onReconnect] restarts the HA connection after URL/token changes. */
 @Composable
-fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onReconnect: () -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: StateFlow<EspStatus>, onReconnect: () -> Unit, onClose: () -> Unit) {
     val status by ha.status.collectAsStateWithLifecycle()
+    val espStatus by esp.collectAsStateWithLifecycle()
     val states by ha.states.collectAsStateWithLifecycle()
     val config by lovelace.config.collectAsStateWithLifecycle()
     val dashboard by lovelace.urlPath.collectAsStateWithLifecycle()
@@ -474,6 +482,21 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 }
                 Toggle("Wake the screen for spoken messages", settings.announceWakesScreen) { settings.announceWakesScreen = it }
                 Text("Messages sent to this tablet with the TTS notify action turn the screen on before they're spoken.", color = TextDim, fontSize = 13.sp)
+            }
+
+            if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Voice satellite (experimental)") {
+                Toggle("Act as an ESPHome voice satellite", settings.espSatellite) { settings.espSatellite = it }
+                Text("Home Assistant adds this tablet as an ESPHome voice device, the same kind as the Voice Preview Edition. Voice then goes through that device. Experimental: the connection isn't encrypted yet, so only turn it on at home.", color = TextDim, fontSize = 13.sp)
+                if (settings.espSatellite) {
+                    Text(when (val s = espStatus) {
+                        EspStatus.Off, EspStatus.Waiting -> "Waiting for Home Assistant"
+                        is EspStatus.Connected -> "Connected to Home Assistant"
+                        is EspStatus.Failed -> s.reason
+                    }, color = Amber, fontSize = 15.sp)
+                    val ip = remember { siteLocalIp() }
+                    Text("In Home Assistant: Settings > Devices & services > Add integration > ESPHome. Host: $ip, port 6053.", color = TextDim, fontSize = 13.sp)
+                    Text("The assistant used in this mode is picked on the new device's page in Home Assistant.", color = TextDim, fontSize = 13.sp)
+                }
             }
 
             if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Assistant character") {

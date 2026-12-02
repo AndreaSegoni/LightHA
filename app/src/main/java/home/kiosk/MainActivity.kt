@@ -98,6 +98,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
@@ -114,6 +116,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var settings: Settings
     private var ha: HaClient? = null
 
+    /** The ESPHome voice satellite; only listens while [Settings.espSatellite] is on. Built here so Settings can show its status. */
+    val esp = EspServer(
+        identity = {
+            espIdentity(android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID),
+                settings.espSeed, Build.MODEL, Build.MANUFACTURER, BuildConfig.VERSION_NAME)
+        },
+        wakeWord = { settings.wakeWord.takeIf { it.isNotEmpty() }?.let { id -> wakePhrase()?.let { EspWakeWord(id, it) } } },
+        log = { Log.i("EspServer", it) },
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC // hardware buttons move what volume_music reports, not the ringer
@@ -128,7 +140,11 @@ class MainActivity : ComponentActivity() {
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
-        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime).also { this.voice = it }
+        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }).also { this.voice = it }
+        // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
+        if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
+            settings.espSeed = java.util.UUID.randomUUID().toString()
+        lifecycleScope.launch { snapshotFlow { settings.espSatellite }.collect { on -> withContext(Dispatchers.IO) { if (on) esp.start() else esp.stop() } } }
         // An Assist turn holds the mic, so a call coming in then gets "busy".
         val intercom = Intercom(this, lifecycleScope, settings, busy = { voice.state.value != null }, onRing = ::wakeScreen).also { this.intercom = it }
         lifecycleScope.launch { snapshotFlow { settings.intercomCall to settings.intercomReceive }.collect { intercom.apply(it.first, it.second) } }
@@ -274,6 +290,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         stopTimer()
         wake?.stop()
+        esp.stop()
         intercom?.apply(call = false, receive = false)
         unregisterReceiver(battery)
         unregisterReceiver(screen)
@@ -638,7 +655,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 
     if (showSettings) {
         BackHandler { showSettings = false }
-        SettingsScreen(settings, ha, lovelace, onReconnect, onClose = { showSettings = false })
+        SettingsScreen(settings, ha, lovelace, activity.esp.status, onReconnect, onClose = { showSettings = false })
         return
     }
     BackHandler(enabled = subview != null) { subview = null }
