@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
         saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
         keyChanged = ::announceEsp,
         onTimer = { e -> lifecycleScope.launch { onEspTimer(e) } },
+        voiceFlags = { espVoiceFlags(false) },
+        onAnnounce = { a, reply -> lifecycleScope.launch { onEspAnnounce(a, reply) } },
     )
     private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
 
@@ -433,6 +435,14 @@ class MainActivity : ComponentActivity() {
                 timerAlert.value = null
             }
         }
+    }
+
+    /** HA's announcement: wakes the screen only if the spoken-message setting says so, then plays like a spoken message. */
+    private fun onEspAnnounce(a: EspAnnounce, reply: (Boolean) -> Unit) {
+        val v = voice
+        if (v == null) { lifecycleScope.launch(Dispatchers.IO) { reply(false) }; return }
+        if (settings.announceWakesScreen) wakeScreen()
+        v.announce(a, reply)
     }
 
     private fun stopTimer() { ringing?.cancel() }

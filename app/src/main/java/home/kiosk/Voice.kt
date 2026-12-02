@@ -265,24 +265,29 @@ class Voice(
     val level: StateFlow<Float> = _level
     private var job: Job? = null
     private val http = OkHttpClient()
-    /** Spoken messages (HA's `TTS` push) that arrived during a turn, played when it ends; (text, pipeline). */
-    private val queue = ArrayDeque<Pair<String, String>>()
+    /** Spoken messages (HA's `TTS` push, satellite announcements) that arrived during a turn, played when it ends. */
+    private val queue = ArrayDeque<Queued>()
+
+    /** [play] starts it; [drop] runs instead if it's discarded unplayed (an announcement still owes HA an answer). */
+    private class Queued(val play: () -> Unit, val drop: () -> Unit = {})
 
     fun stop() {
         job?.cancel()
+        queue.forEach { it.drop() }
         queue.clear()
         _state.value = null
     }
 
     /**
      * Starts a turn. [wakePhrase] is the wake word that started it (null for the header button): HA uses it to let
-     * only one of several tablets that heard the same word answer.
+     * only one of several tablets that heard the same word answer. [silent]: no chime, for a turn HA's own question
+     * started.
      */
     @SuppressLint("MissingPermission") // Settings only shows the mic button once RECORD_AUDIO is granted
-    fun start(pipeline: String, wakePhrase: String? = null) {
+    fun start(pipeline: String, wakePhrase: String? = null, silent: Boolean = false) {
         job?.cancel()
         _state.value = VoiceState()
-        if (!(settings.quickStart && wakePhrase != null)) chime() // quick start skips it; [turn] plays it if the mic won't open
+        if (!silent && !(settings.quickStart && wakePhrase != null)) chime() // quick start skips it; [turn] plays it if the mic won't open
         job = scope.launch {
             // Whatever goes wrong inside (a hung reply, a mic that won't start), the turn ends and the overlay goes
             // away, so the wake word gets the mic back.
@@ -546,7 +551,7 @@ class Voice(
      */
     fun say(text: String, pipeline: String) {
         if (text.isBlank()) return
-        if (_state.value != null) { if (queue.size < MAX_QUEUED) queue.addLast(text to pipeline); return }
+        if (_state.value != null) { if (queue.size < MAX_QUEUED) queue.addLast(Queued({ say(text, pipeline) })); return }
         val mine = VoiceState(phase = VoicePhase.SPEAKING, reply = text)
         _state.value = mine
         job = scope.launch {
@@ -575,10 +580,38 @@ class Voice(
         }
     }
 
+    /**
+     * HA's announcement over the satellite connection (an announce action, or ask_question / start_conversation):
+     * shows [a]'s text, plays its chime and message, and tells HA how it went through [reply], which HA waits up to
+     * five minutes for, so it's always called once: false when the queue is full, playback failed or this was cut off.
+     * With [EspAnnounce.startConversation] a satellite turn follows, as if Assist was tapped, without the chime.
+     */
+    fun announce(a: EspAnnounce, reply: (Boolean) -> Unit) {
+        if (_state.value != null) {
+            if (queue.size < MAX_QUEUED) queue.addLast(Queued({ announce(a, reply) }, { answer(reply, false) })) else answer(reply, false)
+            return
+        }
+        val mine = VoiceState(phase = VoicePhase.SPEAKING, reply = a.text)
+        _state.value = mine
+        job = scope.launch {
+            var ok = false
+            try {
+                ok = listOf(a.preannounce, a.mediaId).filter { it.isNotEmpty() }
+                    .all { withTimeoutOrNull(PLAY_MS) { play(espReplyUrl(it, baseUrl)) } == true }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { reply(ok) } // socket write: not on the main thread
+            }
+            if (a.startConversation) { start(settings.voicePipeline, silent = true); return@launch }
+            try { delay(2_000) } finally { if (_state.compareAndSet(mine, null)) playQueued() }
+        }
+    }
+
+    private fun answer(reply: (Boolean) -> Unit, ok: Boolean) { scope.launch(Dispatchers.IO) { reply(ok) } }
+
     /** Plays the next message that arrived while the screen was busy; no-op unless the voice is idle. */
     private fun playQueued() {
         if (_state.value != null) return
-        queue.removeFirstOrNull()?.let { (text, pipeline) -> say(text, pipeline) }
+        queue.removeFirstOrNull()?.play?.invoke()
     }
 
     private suspend fun fail(message: String) {
@@ -586,10 +619,10 @@ class Voice(
         delay(4_000)
     }
 
-    /** Plays the reply and returns when it's done (or failed). */
-    private suspend fun play(url: String) {
-        if (settings.streamReplies) try { if (streamPlay(url)) return } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "streamed tts: $e") }
-        mediaPlayerPlay(url)
+    /** Plays the reply and returns when it's done: true if something was heard, false if it failed. */
+    private suspend fun play(url: String): Boolean {
+        if (settings.streamReplies) try { if (streamPlay(url)) return true } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "streamed tts: $e") }
+        return mediaPlayerPlay(url)
     }
 
     /**
@@ -685,19 +718,19 @@ class Voice(
         return AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     }
 
-    /** The old path: MediaPlayer, which waits for a few seconds of audio before it starts. */
-    private suspend fun mediaPlayerPlay(url: String) = suspendCancellableCoroutine { cont ->
+    /** The old path: MediaPlayer, which waits for a few seconds of audio before it starts. False if it couldn't play. */
+    private suspend fun mediaPlayerPlay(url: String) = suspendCancellableCoroutine<Boolean> { cont ->
         val p = MediaPlayer()
         cont.invokeOnCancellation { p.release() }
-        val finish = { if (cont.isActive) { p.release(); cont.resume(Unit) } }
+        val finish = { ok: Boolean -> if (cont.isActive) { p.release(); cont.resume(ok) } }
         runCatching {
             p.setAudioAttributes(speechAttributes())
             p.setDataSource(url)
             p.setOnPreparedListener { it.start() }
-            p.setOnCompletionListener { finish() }
-            p.setOnErrorListener { _, what, extra -> Log.w(TAG, "tts playback $what/$extra"); finish(); true }
+            p.setOnCompletionListener { finish(true) }
+            p.setOnErrorListener { _, what, extra -> Log.w(TAG, "tts playback $what/$extra"); finish(false); true }
             p.prepareAsync()
-        }.onFailure { Log.w(TAG, "tts playback: $it"); finish() }
+        }.onFailure { Log.w(TAG, "tts playback: $it"); finish(false) }
     }
 
     companion object {
