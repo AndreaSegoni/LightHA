@@ -145,9 +145,9 @@ class MainActivity : ComponentActivity() {
         }
 
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
-        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }) { wakeScreen(); voice.start(settings.voicePipeline) }
+        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }) { wakeScreen(); voice.start(settings.voicePipeline, wakePhrase()) }
         lifecycleScope.launch {
-            combine(voice.state, intercom.state, snapshotFlow { (settings.wakeWord to settings.wakeSensitivity).takeIf { !settings.micBroken } }) { turn, call, w ->
+            combine(voice.state, intercom.state, snapshotFlow { (settings.wakeWord to settings.wakeSensitivity).takeIf { !settings.micBroken && !settings.wakePaused } }) { turn, call, w ->
                 w.takeIf { turn == null && call == null }
             }
                 .distinctUntilChanged()
@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             while (true) {
                 delay(5_000)
-                if (voice.state.value == null && intercom.state.value == null && settings.wakeWord.isNotEmpty() && !settings.micBroken) wake?.start(settings.wakeWord, settings.wakeSensitivity)
+                if (voice.state.value == null && intercom.state.value == null && settings.wakeWord.isNotEmpty() && !settings.micBroken && !settings.wakePaused) wake?.start(settings.wakeWord, settings.wakeSensitivity)
             }
         }
         ha.start()
@@ -317,6 +317,11 @@ class MainActivity : ComponentActivity() {
 
     private var wake: WakeWordListener? = null
 
+    /** The wake word's display name, which HA compares between tablets to let only one answer; null if none. */
+    private fun wakePhrase(): String? =
+        (if (settings.wakeWord.startsWith(WakeCatalog.PREFIX)) settings.wakeWordLabel else WAKE_WORDS.firstOrNull { it.first == settings.wakeWord }?.second)
+            ?.takeIf { it.isNotEmpty() }
+
     /** Commands from HA that the dashboard carries out (screensaver, screen on, open a view): message and data. */
     val commands = MutableSharedFlow<Pair<String, JSONObject>>(extraBufferCapacity = 8)
     /** The view on screen, as its path or index, for the view sensor. */
@@ -335,7 +340,12 @@ class MainActivity : ComponentActivity() {
                 ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: Log.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
             "command_reload" -> recreate()
             "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }) }
-            "TTS" -> voice?.say(data.optString("tts_text"), settings.voicePipeline)
+            "TTS" -> { if (settings.announceWakesScreen) wakeScreen(); voice?.say(data.optString("tts_text"), settings.voicePipeline) }
+            // As the Companion app: HA pauses or resumes the on-tablet wake word.
+            "command_wake_word_detection" -> if (settings.remoteWakeControl) when (data.optString("command")) {
+                "turn_off" -> settings.wakePaused = true
+                "turn_on" -> settings.wakePaused = false
+            }
         }
         // HA's own "timer finished" notification for timers started by voice on this tablet.
         if (data.optString("group") == "timers") { ringTimer(timerText(message)); timerRefresh.value++ }

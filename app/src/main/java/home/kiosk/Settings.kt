@@ -95,6 +95,8 @@ class Settings(private val prefs: SharedPreferences) {
     var wakePaused by bool("wake_paused", false)
     /** Wake the screen when HA sends a TTS message. */
     var announceWakesScreen by bool("announce_wakes_screen", false)
+    /** No chime after the wake word; the mic starts at once and buffers until HA is ready, so you can talk straight away. */
+    var quickStart by bool("quick_start", false)
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */
     var assistantCharacter by bool("assistant_character", false)
     /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE] or [ASSISTANT_ORB]. */

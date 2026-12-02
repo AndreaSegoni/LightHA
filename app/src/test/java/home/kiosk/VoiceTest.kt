@@ -32,6 +32,105 @@ class VoiceTest {
         assertEquals(VoicePhase.ERROR, voiceStep(s, ev("""{"type":"run-end"}""")).phase)
     }
 
+    private fun delta(json: String) = ev("""{"type":"intent-progress","data":{"chat_log_delta":$json}}""")
+
+    @Test fun liveReplyAppendsAssistantWordsOnly() {
+        var s = VoiceState(phase = VoicePhase.THINKING)
+        for (e in listOf(
+            delta("""{"role":"assistant"}"""), delta("""{"content":"Hel"}"""), delta("""{"content":"lo"}"""),
+            delta("""{"tool_calls":[{"tool_name":"x"}]}"""), delta("""{"role":"tool_result"}"""), delta("""{"content":"ignored"}"""),
+            delta("""{"role":"assistant"}"""), delta("""{"content":"Done."}"""),
+        )) s = voiceStep(s, e, live = true)
+        assertEquals("Hello Done.", s.reply)
+        assertEquals(VoicePhase.THINKING, s.phase)
+        // The finished answer is authoritative.
+        s = voiceStep(s, ev("""{"type":"intent-end","data":{"intent_output":{"response":{"speech":{"plain":{"speech":"Hello. Done."}}}}}}"""), live = true)
+        assertEquals("Hello. Done.", s.reply)
+    }
+
+    @Test fun liveReplyOffIgnoresDeltas() {
+        val s = voiceStep(VoiceState(phase = VoicePhase.THINKING), delta("""{"role":"assistant","content":"Hi"}"""))
+        assertEquals("", s.reply)
+    }
+
+    @Test fun unknownProgressIsIgnored() {
+        val s = VoiceState(phase = VoicePhase.THINKING, reply = "x")
+        assertEquals(s, voiceStep(s, ev("""{"type":"intent-progress","data":{"something_new":1}}"""), live = true, early = true))
+        assertEquals(s, voiceStep(s, ev("""{"type":"brand-new-event","data":{}}"""), live = true, early = true))
+    }
+
+    private val runStart = """{"type":"run-start","data":{"conversation_id":"c1","runner_data":{"stt_binary_handler_id":1},"tts_output":{"url":"/api/tts_proxy/s.mp3","token":"s.mp3","mime_type":"audio/mpeg","stream_response":true}}}"""
+    private val startStreaming = """{"type":"intent-progress","data":{"tts_start_streaming":true}}"""
+
+    @Test fun speakEarlyUsesTheRunStartUrl() {
+        var s = voiceStep(VoiceState(), ev(runStart), early = true)
+        assertEquals("/api/tts_proxy/s.mp3", s.streamUrl)
+        assertEquals("c1", s.conversationId)
+        s = voiceStep(s, ev("""{"type":"stt-end","data":{"stt_output":{"text":"tell me a story"}}}"""), early = true)
+        s = voiceStep(s, ev(startStreaming), early = true)
+        assertEquals(VoicePhase.SPEAKING, s.phase)
+        assertEquals("/api/tts_proxy/s.mp3", s.ttsUrl)
+        // tts-end later carries the same url: still the one playback.
+        s = voiceStep(s, ev("""{"type":"tts-end","data":{"tts_output":{"url":"/api/tts_proxy/s.mp3"}}}"""), early = true)
+        assertEquals("/api/tts_proxy/s.mp3", s.ttsUrl)
+    }
+
+    @Test fun speakEarlyOffWaitsForTtsEnd() {
+        var s = voiceStep(VoiceState(), ev(runStart))
+        s = voiceStep(s, ev("""{"type":"stt-end","data":{"stt_output":{"text":"hi"}}}"""))
+        s = voiceStep(s, ev(startStreaming))
+        assertEquals(VoicePhase.THINKING, s.phase)
+        assertEquals(null, s.ttsUrl)
+    }
+
+    @Test fun intentEndCarriesTheConversation() {
+        var s = voiceStep(VoiceState(), ev(runStart))
+        s = voiceStep(s, ev("""{"type":"intent-end","data":{"intent_output":{"conversation_id":"c2","continue_conversation":true,"response":{"speech":{"plain":{"speech":"Which room?"}}}}}}"""))
+        assertEquals("c2", s.conversationId)
+        assertTrue(s.continueConversation)
+        assertTrue(s.intentDone)
+        s = voiceStep(VoiceState(), ev("""{"type":"intent-end","data":{"intent_output":{"conversation_id":null,"response":{"speech":{"plain":{"speech":"Ok"}}}}}}"""))
+        assertEquals(null, s.conversationId)
+        assertEquals(false, s.continueConversation)
+    }
+
+    @Test fun anotherTabletAnsweredEndsQuietly() {
+        val s = voiceStep(VoiceState(handler = 1), ev("""{"type":"error","data":{"code":"duplicate_wake_up_detected","message":"Duplicate wake up detected"}}"""))
+        assertTrue(s.quiet)
+        assertEquals("", s.reply)
+    }
+
+    @Test fun timeoutAfterRunEndIsFriendly() {
+        var s = voiceStep(VoiceState(handler = 1), ev("""{"type":"run-end","data":null}"""))
+        s = voiceStep(s, ev("""{"type":"error","data":{"code":"timeout","message":"Timeout running pipeline"}}"""))
+        assertEquals(VoicePhase.ERROR, s.phase)
+        assertEquals("Didn't hear anything.", s.reply)
+    }
+
+    @Test fun followUpWithNoSpeechEndsQuietly() {
+        val s = voiceStep(VoiceState(handler = 1, followUp = true), ev("""{"type":"error","data":{"code":"stt-no-text-recognized","message":"x"}}"""))
+        assertTrue(s.quiet)
+        assertEquals(false, voiceStep(VoiceState(handler = 1), ev("""{"type":"error","data":{"code":"stt-no-text-recognized"}}""")).quiet)
+    }
+
+    @Test fun runStartWithoutAudioAddressIsFine() {
+        val s = voiceStep(VoiceState(), ev("""{"type":"run-start","data":{"runner_data":{"stt_binary_handler_id":2}}}"""), early = true)
+        assertEquals(2, s.handler)
+        assertEquals(null, s.streamUrl)
+        assertEquals(null, s.conversationId)
+        // Without an address there's nothing to start early.
+        assertEquals(VoicePhase.LISTENING, voiceStep(s, ev(startStreaming), early = true).phase)
+    }
+
+    @Test fun preRollKeepsTheNewestAudioWithinItsCap() {
+        val p = PreRoll(10)
+        for (i in 1..4) p.add(ByteArray(4) { i.toByte() }) // 16 bytes in, cap 10: the oldest chunks go
+        assertEquals(listOf(3, 4), p.drain().map { it[0].toInt() })
+        assertEquals(emptyList<ByteArray>(), p.drain())
+        p.add(ByteArray(20)) // a lone chunk bigger than the cap is kept, never dropped to nothing
+        assertEquals(1, p.drain().size)
+    }
+
     @Test fun mp3FrameHeaders() {
         assertEquals(Mp3Frame(192, 24000, 1, 576), mp3Frame(0xFF, 0xF3, 0x84, 0xC4)) // MPEG-2, 64 kbps, mono
         assertEquals(Mp3Frame(384, 24000, 1, 576), mp3Frame(0xFF, 0xF3, 0xC4, 0xC4)) // what Pocket TTS via HA sends
