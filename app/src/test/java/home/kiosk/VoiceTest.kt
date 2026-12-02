@@ -2,6 +2,7 @@ package home.kiosk
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -129,6 +130,32 @@ class VoiceTest {
         assertEquals(emptyList<ByteArray>(), p.drain())
         p.add(ByteArray(20)) // a lone chunk bigger than the cap is kept, never dropped to nothing
         assertEquals(1, p.drain().size)
+    }
+
+    @Test fun pcmRingKeepsTheNewest48000BytesInOrderAcrossWrapAround() {
+        val ring = PcmRing(WAKE_PRE_ROLL_BYTES)
+        assertEquals(48_000, WAKE_PRE_ROLL_BYTES) // 1.5 s of 16 kHz 16-bit mono
+        assertNull(ring.snapshot())
+        var n = 0
+        repeat(100) { ring.write(ByteArray(640) { (n++ % 251).toByte() }) } // 64000 bytes in: it has wrapped
+        val s = ring.snapshot()!!
+        assertEquals(48_000, s.size)
+        assertEquals(List(48_000) { ((64_000 - 48_000 + it) % 251).toByte() }, s.toList())
+        ring.write(ByteArray(60_000) { 7 }, 50_000) // one write bigger than the whole ring leaves just its tail
+        assertEquals(48_000, ring.snapshot()!!.size)
+        assertTrue(ring.snapshot()!!.all { it == 7.toByte() })
+    }
+
+    @Test fun pcmRingSnapshotIsShortUntilFullAndEmptiesOnClear() {
+        val ring = PcmRing(10)
+        ring.write(byteArrayOf(1, 2, 3))
+        assertEquals(listOf<Byte>(1, 2, 3), ring.snapshot()!!.toList())
+        ring.write(byteArrayOf(4, 5, 6, 7, 8, 9, 10, 11), 6) // only the first 6 bytes count
+        assertEquals((1..9).map { it.toByte() }, ring.snapshot()!!.toList())
+        ring.write(byteArrayOf(10, 11, 12)) // wraps: the oldest two go
+        assertEquals((3..12).map { it.toByte() }, ring.snapshot()!!.toList())
+        ring.clear()
+        assertNull(ring.snapshot())
     }
 
     @Test fun mp3FrameHeaders() {

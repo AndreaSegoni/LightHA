@@ -107,6 +107,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -125,7 +126,7 @@ class MainActivity : ComponentActivity() {
         saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
         keyChanged = ::announceEsp,
         onTimer = { e -> lifecycleScope.launch { onEspTimer(e) } },
-        voiceFlags = { espVoiceFlags(false) },
+        voiceFlags = { espVoiceFlags(settings.espWakeVerify) },
         onAnnounce = { a, reply -> lifecycleScope.launch { onEspAnnounce(a, reply) } },
     )
     private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
@@ -166,6 +167,8 @@ class MainActivity : ComponentActivity() {
         // The foreground service (notification text, background connection) follows the satellite and its setting.
         lifecycleScope.launch { esp.status.collect { satelliteConnected.value = it is EspStatus.Connected } }
         lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
+        // The offered voice features changed: HA only reads them when it connects, so have it reconnect once.
+        lifecycleScope.launch { snapshotFlow { settings.espWakeVerify }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
         // An Assist turn holds the mic, so a call coming in then gets "busy".
         val intercom = Intercom(this, lifecycleScope, settings, busy = { voice.state.value != null }, onRing = ::wakeScreen).also { this.intercom = it }
         lifecycleScope.launch { snapshotFlow { settings.intercomCall to settings.intercomReceive }.collect { intercom.apply(it.first, it.second) } }
@@ -182,7 +185,10 @@ class MainActivity : ComponentActivity() {
         }
 
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
-        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }) { wakeScreen(); voice.start(settings.voicePipeline, wakePhrase()) }
+        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }) { pre, probability, cutoff ->
+            wakeScreen()
+            voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) })
+        }
         lifecycleScope.launch {
             combine(voice.state, intercom.state, snapshotFlow { (settings.wakeWord to settings.wakeSensitivity).takeIf { !settings.micBroken && !settings.wakePaused } }) { turn, call, w ->
                 w.takeIf { turn == null && call == null }

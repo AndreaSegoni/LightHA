@@ -103,6 +103,8 @@ class Settings(private val prefs: SharedPreferences) {
     var espSeed by string("esp_seed", "")
     /** Keep the satellite connected while another app is in front: a foreground service with a notification (see [SatelliteService]). */
     var espKeepConnected by bool("esp_keep_connected", true)
+    /** Send HA the second before the wake word so its Labs next-generation voice can double-check it (WAKE_WORD_AUDIO); HA decides whether it uses it. */
+    var espWakeVerify by bool("esp_wake_verify", false)
     /** The satellite's Noise encryption key as base64: HA hands it over by itself when it adds the tablet. Empty = not encrypted yet. Only "Reset encryption" clears it, turning the satellite off doesn't. */
     var espNoiseKey by string("esp_noise_key", "")
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */

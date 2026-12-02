@@ -171,6 +171,30 @@ class PreRoll(private val maxBytes: Int) {
     fun drain(): List<ByteArray> = chunks.toList().also { chunks.clear(); bytes = 0 }
 }
 
+/** 1.5 s of 16 kHz mono 16-bit PCM: what HA's wake word check gets before the mic goes live. */
+const val WAKE_PRE_ROLL_BYTES = 48_000
+
+/**
+ * The newest [capacity] bytes written, in order, overwriting the oldest: the wake word listener keeps the last 1.5 s
+ * so HA can double-check the word. Not thread-safe; one thread writes and snapshots.
+ */
+class PcmRing(private val capacity: Int) {
+    private val buf = ByteArray(capacity)
+    private var next = 0
+    private var size = 0
+
+    fun write(b: ByteArray, len: Int = b.size) {
+        val from = maxOf(0, len - capacity) // an oversized write only leaves its tail
+        for (i in from until len) { buf[next] = b[i]; next = (next + 1) % capacity }
+        size = minOf(capacity, size + len - from)
+    }
+
+    fun clear() { next = 0; size = 0 }
+
+    /** A copy of what's held, oldest first; null while it's empty. */
+    fun snapshot(): ByteArray? = if (size == 0) null else ByteArray(size) { buf[(next - size + it + capacity) % capacity] }
+}
+
 /** Seconds of silence that end a command, as HA's VadSensitivity: 1 relaxed 1.25, -1 aggressive 0.25, else 0.7. */
 fun finishedSpeakingSeconds(level: Int) = when (level) { 1 -> 1.25f; -1 -> 0.25f; else -> 0.7f }
 
@@ -280,11 +304,11 @@ class Voice(
 
     /**
      * Starts a turn. [wakePhrase] is the wake word that started it (null for the header button): HA uses it to let
-     * only one of several tablets that heard the same word answer. [silent]: no chime, for a turn HA's own question
-     * started.
+     * only one of several tablets that heard the same word answer. [wake]: what HA's wake word check wants, satellite
+     * turns only. [silent]: no chime, for a turn HA's own question started.
      */
     @SuppressLint("MissingPermission") // Settings only shows the mic button once RECORD_AUDIO is granted
-    fun start(pipeline: String, wakePhrase: String? = null, silent: Boolean = false) {
+    fun start(pipeline: String, wakePhrase: String? = null, wake: EspWakeVerify? = null, silent: Boolean = false) {
         job?.cancel()
         _state.value = VoiceState()
         if (!silent && !(settings.quickStart && wakePhrase != null)) chime() // quick start skips it; [turn] plays it if the mic won't open
@@ -295,7 +319,7 @@ class Voice(
             var followUps = 0
             val sat = esp() // a ready ESPHome satellite connection takes this turn; otherwise the WebSocket does
             while (true) {
-                val ok = runCatching { withTimeoutOrNull(TURN_MS) { if (sat != null) espTurn(sat, wakePhrase) else turn(pipeline, wakePhrase.takeIf { followUps == 0 }, conversation) } }
+                val ok = runCatching { withTimeoutOrNull(TURN_MS) { if (sat != null) espTurn(sat, wakePhrase, wake) else turn(pipeline, wakePhrase.takeIf { followUps == 0 }, conversation) } }
                 if (ok.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch // stop() or a newer turn
                 if (ok.isFailure || ok.getOrNull() == null) {
                     Log.w(TAG, "turn ended badly: ${ok.exceptionOrNull() ?: "timed out"}")
@@ -448,7 +472,7 @@ class Voice(
      * path's. No follow-ups in this step; always returns "".
      */
     @SuppressLint("MissingPermission")
-    private suspend fun espTurn(sat: EspServer, wakePhrase: String?): String {
+    private suspend fun espTurn(sat: EspServer, wakePhrase: String?, wake: EspWakeVerify?): String {
         if (settings.micBroken) { fail(MIC_BROKEN); return "" }
         var quick: AudioRecord? = null
         if (settings.quickStart && wakePhrase != null) { quick = quickMic(); if (quick == null) chime() }
@@ -457,7 +481,7 @@ class Voice(
         var run: EspServer.EspRun? = null
         try {
             // Socket writes can't happen on the main thread.
-            val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase) }
+            val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase, wake) }
             if (r == null) { fail("Home Assistant didn't start listening."); return "" }
             run = r
             val accepted = CompletableDeferred<Boolean>()
@@ -486,6 +510,10 @@ class Voice(
                     }
                     withContext(Dispatchers.IO) {
                         if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) mic.startRecording()
+                        // HA asked for the audio before the wake word (its verifier hears the word itself): first, in the usual chunks.
+                        r.wakeAudio?.let { pre ->
+                            for (from in pre.indices step 1024) { val n = minOf(1024, pre.size - from); r.sendAudio(pre.copyOfRange(from, from + n), n) }
+                        }
                         val pcm = ShortArray(512) // 32 ms of 16 kHz mono
                         val gate = if (settings.ignoreDistantVoices) VoiceGate() else null
                         val until = SystemClock.elapsedRealtime() + 15_000
