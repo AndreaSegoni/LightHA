@@ -452,7 +452,24 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 Text("Timers set by voice on this tablet count down in the header. Needs Report this tablet to Home Assistant on (This tablet).", color = TextDim, fontSize = 13.sp)
             }
 
-            // Conversation group (live text, speak early, follow-ups, one tablet answers, HA wake word control, announcements) goes here.
+            if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Conversation") {
+                Toggle("Show replies as they're written", settings.liveReplyText) { settings.liveReplyText = it }
+                Text("AI assistants' answers appear word by word instead of all at once.", color = TextDim, fontSize = 13.sp)
+                Toggle("Speak long answers sooner", settings.speakEarly) { settings.speakEarly = it }
+                Text("Starts talking while a long AI answer is still being written. Turn off if replies sound choppy.", color = TextDim, fontSize = 13.sp)
+                Toggle("Listen for follow-up answers", settings.followUps) { settings.followUps = it }
+                Text("When Home Assistant asks you something back, the tablet listens again without the wake word.", color = TextDim, fontSize = 13.sp)
+                Toggle("Only one tablet answers", settings.oneTabletAnswers) { settings.oneTabletAnswers = it }
+                Text("If several tablets hear the wake word, only the first one responds.", color = TextDim, fontSize = 13.sp)
+                Toggle("Let Home Assistant pause the wake word", settings.remoteWakeControl) { settings.remoteWakeControl = it }
+                Text("Automations can send command_wake_word_detection with turn_off or turn_on, like the Companion app.", color = TextDim, fontSize = 13.sp)
+                if (settings.wakePaused) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Paused by Home Assistant", color = Amber, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { settings.wakePaused = false }) { Text("Resume") }
+                }
+                Toggle("Wake the screen for spoken messages", settings.announceWakesScreen) { settings.announceWakesScreen = it }
+                Text("Messages sent to this tablet with the TTS notify action turn the screen on before they're spoken.", color = TextDim, fontSize = 13.sp)
+            }
 
             // Assistant character group goes here.
 

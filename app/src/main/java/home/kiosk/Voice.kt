@@ -76,29 +76,76 @@ import kotlin.math.sqrt
 
 enum class VoicePhase { LISTENING, THINKING, SPEAKING, DONE, ERROR }
 
-/** One push-to-talk turn. [handler] is the byte HA wants in front of each audio frame (-1 until run-start). */
+/**
+ * One push-to-talk turn. [handler] is the byte HA wants in front of each audio frame (-1 until run-start).
+ * [followUp]: this turn was started by HA asking something back, so the overlay shows "Listening…" again.
+ * [quiet]: the turn ended with nothing to show (another tablet answered, or a follow-up got no speech).
+ * The rest is bookkeeping for [voiceStep]: [streamUrl] the reply audio's address from run-start, [role] of the
+ * chat message being streamed, [intentDone] once the final answer is in, [conversationId] and [continueConversation]
+ * for follow-ups.
+ */
 data class VoiceState(
     val phase: VoicePhase = VoicePhase.LISTENING, val heard: String = "", val reply: String = "",
     val handler: Int = -1, val ttsUrl: String? = null,
+    val followUp: Boolean = false, val quiet: Boolean = false, val streamUrl: String? = null, val role: String = "",
+    val intentDone: Boolean = false, val conversationId: String? = null, val continueConversation: Boolean = false,
 )
 
-/** Folds one assist_pipeline/run event into the state. */
-fun voiceStep(s: VoiceState, event: JSONObject): VoiceState {
+/** A string field, or null when it's missing, empty or JSON null (org.json would give "null"). */
+private fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
+
+/**
+ * Folds one assist_pipeline/run event into the state. [live] shows an AI agent's reply as it's written;
+ * [early] starts the spoken reply when HA begins streaming it (both off = wait for the finished answer).
+ */
+fun voiceStep(s: VoiceState, event: JSONObject, live: Boolean = false, early: Boolean = false): VoiceState {
     val d = event.optJSONObject("data") ?: JSONObject()
     return when (event.optString("type")) {
-        "run-start" -> s.copy(handler = d.optJSONObject("runner_data")?.optInt("stt_binary_handler_id", -1) ?: -1)
-        "stt-end" -> s.copy(phase = VoicePhase.THINKING, heard = d.optJSONObject("stt_output")?.optString("text").orEmpty().trim())
-        "intent-end" -> s.copy(
-            reply = d.optJSONObject("intent_output")?.optJSONObject("response")?.optJSONObject("speech")
-                ?.optJSONObject("plain")?.optString("speech").orEmpty(),
+        "run-start" -> s.copy(
+            handler = d.optJSONObject("runner_data")?.optInt("stt_binary_handler_id", -1) ?: -1,
+            streamUrl = d.optJSONObject("tts_output")?.text("url"),
+            conversationId = d.text("conversation_id") ?: s.conversationId,
         )
-        "tts-end" -> s.copy(phase = VoicePhase.SPEAKING, ttsUrl = d.optJSONObject("tts_output")?.optString("url")?.takeIf { it.isNotEmpty() })
+        "stt-end" -> s.copy(phase = VoicePhase.THINKING, heard = d.optJSONObject("stt_output")?.optString("text").orEmpty().trim())
+        "intent-progress" -> {
+            val delta = d.optJSONObject("chat_log_delta")
+            when {
+                delta != null && live -> {
+                    // The role arrives with a message's first delta; only the assistant's words are the reply.
+                    val role = delta.text("role")
+                    var reply = s.reply
+                    // A second assistant message (after a tool call) continues the first one.
+                    if (role == "assistant" && s.role != "assistant" && reply.isNotEmpty() && !reply.endsWith(" ")) reply += " "
+                    val now = role ?: s.role
+                    val content = delta.text("content")
+                    if (content != null && now == "assistant") reply += content
+                    s.copy(role = now, reply = reply)
+                }
+                early && d.optBoolean("tts_start_streaming") && s.streamUrl != null && s.phase < VoicePhase.SPEAKING ->
+                    s.copy(phase = VoicePhase.SPEAKING, ttsUrl = s.streamUrl)
+                else -> s
+            }
+        }
+        "intent-end" -> {
+            val out = d.optJSONObject("intent_output")
+            s.copy(
+                reply = out?.optJSONObject("response")?.optJSONObject("speech")?.optJSONObject("plain")?.optString("speech").orEmpty(),
+                intentDone = true,
+                conversationId = out?.text("conversation_id") ?: s.conversationId,
+                continueConversation = out?.optBoolean("continue_conversation") ?: false,
+            )
+        }
+        "tts-end" -> s.copy(phase = VoicePhase.SPEAKING, ttsUrl = d.optJSONObject("tts_output")?.text("url") ?: s.ttsUrl)
         // HA ends the run as soon as the reply audio is ready; playback (SPEAKING) finishes on our side.
         "run-end" -> if (s.phase == VoicePhase.LISTENING || s.phase == VoicePhase.THINKING) s.copy(phase = VoicePhase.DONE) else s
-        "error" -> s.copy(
-            phase = VoicePhase.ERROR,
-            reply = if (d.optString("code") == "stt-no-text-recognized") "Didn't catch that." else d.optString("message", "Something went wrong."),
-        )
+        "error" -> when (d.optString("code")) {
+            // Another tablet answered this wake word first: nothing to say.
+            "duplicate_wake_up_detected" -> s.copy(phase = VoicePhase.ERROR, quiet = true)
+            // HA sends run-end first, then this one.
+            "timeout" -> s.copy(phase = VoicePhase.ERROR, reply = "Didn't hear anything.", quiet = s.followUp)
+            "stt-no-text-recognized" -> s.copy(phase = VoicePhase.ERROR, reply = "Didn't catch that.", quiet = s.followUp)
+            else -> s.copy(phase = VoicePhase.ERROR, reply = d.optString("message", "Something went wrong."))
+        }
         else -> s
     }
 }
@@ -197,35 +244,57 @@ class Voice(
     val level: StateFlow<Float> = _level
     private var job: Job? = null
     private val http = OkHttpClient()
+    /** Spoken messages (HA's `TTS` push) that arrived during a turn, played when it ends; (text, pipeline). */
+    private val queue = ArrayDeque<Pair<String, String>>()
 
     fun stop() {
         job?.cancel()
+        queue.clear()
         _state.value = null
     }
 
+    /**
+     * Starts a turn. [wakePhrase] is the wake word that started it (null for the header button): HA uses it to let
+     * only one of several tablets that heard the same word answer.
+     */
     @SuppressLint("MissingPermission") // Settings only shows the mic button once RECORD_AUDIO is granted
-    fun start(pipeline: String) {
+    fun start(pipeline: String, wakePhrase: String? = null) {
         job?.cancel()
         _state.value = VoiceState()
         chime()
         job = scope.launch {
             // Whatever goes wrong inside (a hung reply, a mic that won't start), the turn ends and the overlay goes
             // away, so the wake word gets the mic back.
-            val ok = runCatching { withTimeoutOrNull(TURN_MS) { turn(pipeline) } }
-            if (ok.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch // stop() or a newer turn
-            if (ok.isFailure || ok.getOrNull() == null) {
-                Log.w(TAG, "turn ended badly: ${ok.exceptionOrNull() ?: "timed out"}")
-                _state.update { it?.copy(phase = VoicePhase.ERROR, reply = "Something went wrong. Try again.") }
-                delay(3_000)
+            var conversation: String? = null // only follow-ups continue a conversation; a fresh turn is stateless
+            var followUps = 0
+            while (true) {
+                val ok = runCatching { withTimeoutOrNull(TURN_MS) { turn(pipeline, wakePhrase.takeIf { followUps == 0 }, conversation) } }
+                if (ok.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch // stop() or a newer turn
+                if (ok.isFailure || ok.getOrNull() == null) {
+                    Log.w(TAG, "turn ended badly: ${ok.exceptionOrNull() ?: "timed out"}")
+                    _state.update { it?.copy(phase = VoicePhase.ERROR, reply = "Something went wrong. Try again.") }
+                    delay(3_000)
+                    break
+                }
+                conversation = ok.getOrNull()?.takeIf { it.isNotEmpty() && followUps < MAX_FOLLOW_UPS } ?: break
+                // Hand over without clearing the state, so the wake word doesn't take the mic in between.
+                followUps++
+                _state.value = VoiceState(followUp = true, conversationId = conversation)
+                chime()
             }
             _state.value = null
+            playQueued()
         }
     }
 
+    /**
+     * One turn. Returns the conversation id to continue when HA asked something back and follow-ups are on (the
+     * caller then starts another turn), else "". A turn that times out never returns: the caller sees null.
+     */
     @SuppressLint("MissingPermission")
-    private suspend fun turn(pipeline: String) {
+    private suspend fun turn(pipeline: String, wakePhrase: String?, conversation: String?): String {
         run {
-            if (settings.micBroken) { fail(MIC_BROKEN); return }
+            if (settings.micBroken) { fail(MIC_BROKEN); return "" }
             // HA's run API has no silence setting, so for Relaxed/Aggressive the tablet ends the command itself and
             // HA's detection is switched off for this run. If the model won't load, HA decides as usual.
             // Regular (0) is HA's own detection, so only Relaxed/Aggressive run it on the tablet.
@@ -239,19 +308,25 @@ class Voice(
                 put("input", JSONObject().put("sample_rate", RATE).apply {
                     if (vad != null) put("no_vad", true)
                     settings.noiseSuppression.takeIf { it in 1..4 }?.let { put("noise_suppression_level", it) }
+                    // Which wake word started this: HA lets only one of the devices that heard it answer.
+                    if (settings.oneTabletAnswers) wakePhrase?.let { put("wake_word_phrase", it) }
                 })
                 if (pipeline.isNotEmpty()) put("pipeline", pipeline)
                 // Lets HA's timers ("set a 10 minute timer") ring on this tablet; see MobileApp.deviceIdFor.
                 settings.mobileDeviceId.takeIf { it.isNotEmpty() }?.let { put("device_id", it) }
-            }, once = true) { e -> _state.update { it?.let { s -> voiceStep(s, e) } } }
+                // Only a follow-up continues the conversation; a fresh turn stays stateless as before.
+                conversation?.let { put("conversation_id", it) }
+            }, once = true) { e -> _state.update { it?.let { s -> voiceStep(s, e, settings.liveReplyText, settings.speakEarly) } } }
             var mic: AudioRecord? = null
             try {
-                val handler = withTimeoutOrNull(5_000) { _state.first { it == null || it.handler >= 0 || it.phase == VoicePhase.ERROR } }?.handler
-                if (handler == null || handler < 0) { fail("Home Assistant didn't start listening."); return }
+                val first = withTimeoutOrNull(5_000) { _state.first { it == null || it.handler >= 0 || it.phase == VoicePhase.ERROR } }
+                if (first?.quiet == true) return "" // another tablet answered this wake word
+                val handler = first?.handler
+                if (handler == null || handler < 0) { fail("Home Assistant didn't start listening."); return "" }
 
                 val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200)
                 mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
-                if (mic.state != AudioRecord.STATE_INITIALIZED) { fail("Microphone unavailable."); return }
+                if (mic.state != AudioRecord.STATE_INITIALIZED) { fail("Microphone unavailable."); return "" }
                 withContext(Dispatchers.IO) {
                     mic.startRecording()
                     val pcm = ShortArray(512) // 32 ms of 16 kHz mono
@@ -278,19 +353,30 @@ class Voice(
                 mic.release(); mic = null
 
                 val done = withTimeoutOrNull(30_000) { _state.first { it == null || it.phase >= VoicePhase.SPEAKING } }
-                if (settings.micBroken) { fail(MIC_BROKEN); return }
-                if (done == null) { fail("Home Assistant didn't answer."); return }
+                if (settings.micBroken) { fail(MIC_BROKEN); return "" }
+                if (done == null) { fail("Home Assistant didn't answer."); return "" }
+                if (done.quiet) return "" // another tablet answered first
+                // HA sends run-end before a timeout error: give that error a moment so it shows instead of a blank bubble.
+                if (done.phase == VoicePhase.DONE && done.ttsUrl == null) delay(500)
                 done.ttsUrl?.let { url ->
                     if (withTimeoutOrNull(PLAY_MS) { play(if (url.startsWith("http")) url else baseUrl.trimEnd('/') + url) } == null) Log.w(TAG, "tts playback timed out")
                 }
+                // With speak-early the final answer may still be arriving: wait briefly for what a follow-up needs.
+                if (settings.followUps) withTimeoutOrNull(3_000) { _state.first { it == null || it.intentDone || it.phase == VoicePhase.ERROR } }
+                val end = _state.value
+                if (settings.followUps && end != null && end.phase != VoicePhase.ERROR && end.continueConversation) {
+                    end.conversationId?.takeIf { it.isNotEmpty() }?.let { return it }
+                }
                 _state.update { it?.takeIf { s -> s.phase == VoicePhase.ERROR } ?: it?.copy(phase = VoicePhase.DONE) }
-                delay(4_000)
+                if (_state.value?.quiet != true) delay(4_000)
+                return ""
             } finally {
                 mic?.release()
                 vad?.close()
                 sub.cancel()
             }
         }
+        return ""
     }
 
     /** ESPHome's microVAD model on the wake word engine. Cutoff 1 so it never "detects"; only [MicroWakeWord.probability] is read. */
@@ -302,10 +388,12 @@ class Voice(
 
     /**
      * Says [text] in the pipeline's voice and shows it in the bubble: HA's `TTS` notify message, as the Companion app
-     * takes it. Skipped while a turn is running; a turn started meanwhile cuts it off.
+     * takes it. During a turn (or another message) it waits its turn, up to [MAX_QUEUED] messages; a turn started
+     * meanwhile cuts a playing one off.
      */
     fun say(text: String, pipeline: String) {
-        if (_state.value != null || text.isBlank()) return
+        if (text.isBlank()) return
+        if (_state.value != null) { if (queue.size < MAX_QUEUED) queue.addLast(text to pipeline); return }
         val mine = VoiceState(phase = VoicePhase.SPEAKING, reply = text)
         _state.value = mine
         job = scope.launch {
@@ -315,6 +403,7 @@ class Voice(
                 put("end_stage", "tts")
                 put("input", JSONObject().put("text", text))
                 if (pipeline.isNotEmpty()) put("pipeline", pipeline)
+                settings.mobileDeviceId.takeIf { it.isNotEmpty() }?.let { put("device_id", it) }
             }, once = true) { e ->
                 when (e.optString("type")) {
                     "tts-end" -> url.complete(e.optJSONObject("data")?.optJSONObject("tts_output")?.optString("url"))
@@ -328,9 +417,15 @@ class Voice(
                 delay(2_000)
             } finally {
                 sub.cancel()
-                _state.compareAndSet(mine, null) // a turn that cut in keeps its bubble
+                if (_state.compareAndSet(mine, null)) playQueued() // a turn that cut in keeps its bubble
             }
         }
+    }
+
+    /** Plays the next message that arrived while the screen was busy; no-op unless the voice is idle. */
+    private fun playQueued() {
+        if (_state.value != null) return
+        queue.removeFirstOrNull()?.let { (text, pipeline) -> say(text, pipeline) }
     }
 
     private suspend fun fail(message: String) {
@@ -458,6 +553,8 @@ class Voice(
         /** Whole turn, listening through reply: 15 s mic + 30 s answer + reply + 4 s on screen fits. */
         private const val TURN_MS = 90_000L
         private const val PLAY_MS = 30_000L
+        private const val MAX_FOLLOW_UPS = 3
+        private const val MAX_QUEUED = 3
         const val MIC_BROKEN = "This tablet's microphone crashed Android's audio service, so it's switched off. Choose a wake word or the Assist button again in Settings to retry."
     }
 }
