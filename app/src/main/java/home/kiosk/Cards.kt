@@ -75,7 +75,7 @@ private val INTERNAL_CARDS = setOf("starting", "error", "empty-state", "recovery
 
 /** How a card is drawn. Pure, so coverage of HA's card types is unit-tested. */
 enum class Renderer {
-    HEADING, VERTICAL, HORIZONTAL, GRID, ENTITIES, CLOCK, CAMERA, MEDIA, TODO, MARKDOWN, GRAPH, CALENDAR, WEATHER, REMOTE,
+    HEADING, VERTICAL, HORIZONTAL, GRID, ENTITIES, CLOCK, CAMERA, MEDIA, TODO, TIMER_LIST, MARKDOWN, GRAPH, CALENDAR, WEATHER, REMOTE,
     POPUP, ENTITY, BUTTON, GLANCE, CONDITIONAL, ENTITY_FILTER, SHORTCUT, ALERT, TOGGLE_GROUP, GAUGE, STATISTIC, PLANT,
     HUMIDIFIER, ALARM, PICTURE, IFRAME, HISTORY, STATISTICS_GRAPH, DISTRIBUTION, LOGBOOK, MAP, AREA, PICTURE_ELEMENTS,
     HOME_SUMMARY, UPDATES, ADMIN_LIST, ENERGY, AUTO_ENTITIES, UPTIME, FLEX_TABLE, UPCOMING_MEDIA, THREEDY, POWER_FLOW, NOTHING,
@@ -105,6 +105,7 @@ fun rendererOf(card: JSONObject): Renderer {
         type == "alarm-panel" -> Renderer.ALARM
         type == "iframe" -> Renderer.IFRAME
         type == "shopping-list" -> Renderer.TODO
+        type == "timer-list" -> Renderer.TIMER_LIST
         type == "history-graph" -> Renderer.HISTORY
         type == "statistics-graph" -> Renderer.STATISTICS_GRAPH
         type == "distribution" -> Renderer.DISTRIBUTION
@@ -174,6 +175,7 @@ private fun CardBody(card: JSONObject, ctx: CardContext, top: Boolean) {
         Renderer.CAMERA -> CameraCard(card, ctx)
         Renderer.MEDIA -> MediaCard(card, ctx)
         Renderer.TODO -> TodoCard(card, ctx)
+        Renderer.TIMER_LIST -> TimerListCard(card, ctx)
         Renderer.MARKDOWN -> MarkdownCard(card, ctx)
         Renderer.GRAPH -> GraphCard(card, ctx)
         Renderer.CALENDAR -> CalendarCard(card, ctx)
