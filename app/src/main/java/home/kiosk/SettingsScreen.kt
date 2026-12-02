@@ -452,6 +452,10 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 Text("Timers set by voice on this tablet count down in the header. Needs Report this tablet to Home Assistant on (This tablet).", color = TextDim, fontSize = 13.sp)
             }
 
+            // Conversation group (live text, speak early, follow-ups, one tablet answers, HA wake word control, announcements) goes here.
+
+            // Assistant character group goes here.
+
             if (page == PAGE_INTERCOM) Group("") {
                 val context = LocalContext.current
                 // Calls work without the mic too (listen only), so a refusal still turns the switch on.
