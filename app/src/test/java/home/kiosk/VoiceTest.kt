@@ -122,6 +122,15 @@ class VoiceTest {
         assertEquals(VoicePhase.LISTENING, voiceStep(s, ev(startStreaming), early = true).phase)
     }
 
+    @Test fun preRollKeepsTheNewestAudioWithinItsCap() {
+        val p = PreRoll(10)
+        for (i in 1..4) p.add(ByteArray(4) { i.toByte() }) // 16 bytes in, cap 10: the oldest chunks go
+        assertEquals(listOf(3, 4), p.drain().map { it[0].toInt() })
+        assertEquals(emptyList<ByteArray>(), p.drain())
+        p.add(ByteArray(20)) // a lone chunk bigger than the cap is kept, never dropped to nothing
+        assertEquals(1, p.drain().size)
+    }
+
     @Test fun mp3FrameHeaders() {
         assertEquals(Mp3Frame(192, 24000, 1, 576), mp3Frame(0xFF, 0xF3, 0x84, 0xC4)) // MPEG-2, 64 kbps, mono
         assertEquals(Mp3Frame(384, 24000, 1, 576), mp3Frame(0xFF, 0xF3, 0xC4, 0xC4)) // what Pocket TTS via HA sends

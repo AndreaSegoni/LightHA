@@ -150,6 +150,24 @@ fun voiceStep(s: VoiceState, event: JSONObject, live: Boolean = false, early: Bo
     }
 }
 
+/**
+ * Holds the mic's audio until HA's run is ready to take it (quick start), at most [maxBytes]; when it overflows the
+ * oldest chunks go, so a slow start loses the very beginning rather than the end.
+ */
+class PreRoll(private val maxBytes: Int) {
+    private val chunks = ArrayDeque<ByteArray>()
+    private var bytes = 0
+
+    fun add(chunk: ByteArray) {
+        chunks.addLast(chunk)
+        bytes += chunk.size
+        while (bytes > maxBytes && chunks.size > 1) bytes -= chunks.removeFirst().size
+    }
+
+    /** Everything held, oldest first; empties it. */
+    fun drain(): List<ByteArray> = chunks.toList().also { chunks.clear(); bytes = 0 }
+}
+
 /** Seconds of silence that end a command, as HA's VadSensitivity: 1 relaxed 1.25, -1 aggressive 0.25, else 0.7. */
 fun finishedSpeakingSeconds(level: Int) = when (level) { 1 -> 1.25f; -1 -> 0.25f; else -> 0.7f }
 
@@ -261,7 +279,7 @@ class Voice(
     fun start(pipeline: String, wakePhrase: String? = null) {
         job?.cancel()
         _state.value = VoiceState()
-        chime()
+        if (!(settings.quickStart && wakePhrase != null)) chime() // quick start skips it; [turn] plays it if the mic won't open
         job = scope.launch {
             // Whatever goes wrong inside (a hung reply, a mic that won't start), the turn ends and the overlay goes
             // away, so the wake word gets the mic back.
@@ -295,6 +313,18 @@ class Voice(
     private suspend fun turn(pipeline: String, wakePhrase: String?, conversation: String?): String {
         run {
             if (settings.micBroken) { fail(MIC_BROKEN); return "" }
+            // Quick start (only after the wake word): no chime, and the mic opens now, with room to hold what's said
+            // while the models load and HA starts the run. If it won't open, carry on as for the header button.
+            var recordedAt = 0L
+            var mic: AudioRecord? = null
+            if (settings.quickStart && wakePhrase != null) {
+                val m = openMic(QUICK_BUFFER_BYTES)
+                if (m != null) {
+                    if (runCatching { m.startRecording() }.isSuccess && m.recordingState == AudioRecord.RECORDSTATE_RECORDING) { mic = m; recordedAt = SystemClock.elapsedRealtime() }
+                    else m.release()
+                }
+                if (mic == null) chime()
+            }
             // HA's run API has no silence setting, so for Relaxed/Aggressive the tablet ends the command itself and
             // HA's detection is switched off for this run. If the model won't load, HA decides as usual.
             // Regular (0) is HA's own detection, so only Relaxed/Aggressive run it on the tablet.
@@ -302,7 +332,7 @@ class Voice(
             val vad = if (level == 0) null else runCatching { loadVad() }
                 .onFailure { Log.w(TAG, "voice activity model: $it") }.getOrNull()
             val end = vad?.let { EndOfSpeech(finishedSpeakingSeconds(level)) }
-            val sub = ha.subscribe("assist_pipeline/run", {
+            val sub = try { ha.subscribe("assist_pipeline/run", {
                 put("start_stage", "stt")
                 put("end_stage", "tts")
                 put("input", JSONObject().put("sample_rate", RATE).apply {
@@ -317,28 +347,39 @@ class Voice(
                 // Only a follow-up continues the conversation; a fresh turn stays stateless as before.
                 conversation?.let { put("conversation_id", it) }
             }, once = true) { e -> _state.update { it?.let { s -> voiceStep(s, e, settings.liveReplyText, settings.speakEarly) } } }
-            var mic: AudioRecord? = null
+            } catch (e: Exception) { mic?.release(); throw e }
             try {
-                val first = withTimeoutOrNull(5_000) { _state.first { it == null || it.handler >= 0 || it.phase == VoicePhase.ERROR } }
-                if (first?.quiet == true) return "" // another tablet answered this wake word
-                val handler = first?.handler
-                if (handler == null || handler < 0) { fail("Home Assistant didn't start listening."); return "" }
-
-                val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200)
-                mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
-                if (mic.state != AudioRecord.STATE_INITIALIZED) { fail("Microphone unavailable."); return "" }
+                var handler = -1
+                if (mic == null) {
+                    val first = withTimeoutOrNull(5_000) { _state.first { it == null || it.handler >= 0 || it.phase == VoicePhase.ERROR } }
+                    if (first?.quiet == true) return "" // another tablet answered this wake word
+                    handler = first?.handler ?: -1
+                    if (handler < 0) { fail("Home Assistant didn't start listening."); return "" }
+                    mic = openMic()
+                    if (mic == null) { fail("Microphone unavailable."); return "" }
+                }
+                val rec = mic ?: return ""
+                // Quick start: nothing is sent until HA's run has started (handler >= 0), so the first words wait here.
+                val preRoll = PreRoll(PRE_ROLL_BYTES)
                 withContext(Dispatchers.IO) {
-                    mic.startRecording()
+                    if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { recordedAt = SystemClock.elapsedRealtime(); rec.startRecording() }
                     val pcm = ShortArray(512) // 32 ms of 16 kHz mono
                     val gate = if (settings.ignoreDistantVoices) VoiceGate() else null
-                    val until = SystemClock.elapsedRealtime() + 15_000
+                    val until = recordedAt + 15_000 // from when the mic started, even if HA was slow to start the run
                     while (_state.value?.phase == VoicePhase.LISTENING && SystemClock.elapsedRealtime() < until) {
-                        val n = mic.read(pcm, 0, pcm.size)
+                        if (handler < 0 && SystemClock.elapsedRealtime() > recordedAt + 5_000) break // HA never started the run
+                        val n = rec.read(pcm, 0, pcm.size)
                         if (n < 0) { settings.micBroken = true; break } // audio service died; see Settings.micBroken
                         if (n > 0) {
+                            // Chunks heard before the run started take this same path (gate, level, end of speech) and
+                            // are only held back from HA until it's ready.
                             gate?.pass(pcm, n) // before anything else hears it, so muted voices don't count as speech
                             val buf = ByteBuffer.allocate(2 * n).order(ByteOrder.LITTLE_ENDIAN).apply { asShortBuffer().put(pcm, 0, n) }.array()
-                            ha.sendBinary(byteArrayOf(handler.toByte()) + buf)
+                            if (handler < 0) handler = _state.value?.handler ?: -1
+                            if (handler >= 0) {
+                                for (old in preRoll.drain()) ha.sendBinary(byteArrayOf(handler.toByte()) + old)
+                                ha.sendBinary(byteArrayOf(handler.toByte()) + buf)
+                            } else preRoll.add(buf)
                             _level.value = loudness(buf, buf.size)
                             if (vad != null && end != null) {
                                 vad.process(if (n == pcm.size) pcm else pcm.copyOf(n))
@@ -347,10 +388,18 @@ class Voice(
                         }
                     }
                     _level.value = 0f
-                    mic.stop()
-                    ha.sendBinary(byteArrayOf(handler.toByte())) // handler byte alone = end of audio
+                    rec.stop()
+                    if (handler >= 0) {
+                        for (old in preRoll.drain()) ha.sendBinary(byteArrayOf(handler.toByte()) + old) // speech ended before the run started
+                        ha.sendBinary(byteArrayOf(handler.toByte())) // handler byte alone = end of audio
+                    }
                 }
-                mic.release(); mic = null
+                rec.release(); mic = null
+                if (handler < 0) {
+                    if (settings.micBroken) { fail(MIC_BROKEN); return "" }
+                    if (_state.value?.quiet == true) return "" // another tablet answered this wake word
+                    fail("Home Assistant didn't start listening."); return ""
+                }
 
                 val done = withTimeoutOrNull(30_000) { _state.first { it == null || it.phase >= VoicePhase.SPEAKING } }
                 if (settings.micBroken) { fail(MIC_BROKEN); return "" }
@@ -377,6 +426,15 @@ class Voice(
             }
         }
         return ""
+    }
+
+    /** An initialised, not yet recording mic, or null if Android won't give one. */
+    @SuppressLint("MissingPermission")
+    private fun openMic(buffer: Int = 0): AudioRecord? {
+        val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200, buffer)
+        val mic = runCatching { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size) }.getOrNull()
+        if (mic != null && mic.state != AudioRecord.STATE_INITIALIZED) { mic.release(); return null }
+        return mic
     }
 
     /** ESPHome's microVAD model on the wake word engine. Cutoff 1 so it never "detects"; only [MicroWakeWord.probability] is read. */
@@ -555,6 +613,10 @@ class Voice(
         private const val PLAY_MS = 30_000L
         private const val MAX_FOLLOW_UPS = 3
         private const val MAX_QUEUED = 3
+        /** Mic buffer for quick start: holds ~1 s while the models load and HA starts the run. */
+        private const val QUICK_BUFFER_BYTES = 2 * RATE
+        /** Most speech held back until HA's run is ready: ~5 s of 16-bit mono. */
+        private const val PRE_ROLL_BYTES = 10 * RATE
         const val MIC_BROKEN = "This tablet's microphone crashed Android's audio service, so it's switched off. Choose a wake word or the Assist button again in Settings to retry."
     }
 }

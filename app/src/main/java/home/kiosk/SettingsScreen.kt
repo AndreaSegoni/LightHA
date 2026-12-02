@@ -435,6 +435,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 if (settings.finishedSpeakingOn) {
                     Choices(listOf(1 to "Relaxed", 0 to "Regular", -1 to "Aggressive"), settings.finishedSpeaking) { settings.finishedSpeaking = it }
                     Text("Relaxed waits longer for you to finish, so you can pause mid-sentence. Regular is Home Assistant's own timing, as before. Aggressive answers sooner but may cut you off.", color = TextDim, fontSize = 13.sp)
+                    if (settings.finishedSpeaking != 0) Text("With Home Assistant's Next-generation voice (Labs), choose Regular so Home Assistant's improved detection is used.", color = TextDim, fontSize = 13.sp)
                 }
                 Toggle("Ignore distant voices", settings.ignoreDistantVoices) { settings.ignoreDistantVoices = it }
                 if (settings.ignoreDistantVoices) Text("Mutes voices much quieter than yours, like other people talking across the room. Speak up and stay closer to the tablet than they are.", color = TextDim, fontSize = 13.sp)
@@ -461,6 +462,10 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 Text("When Home Assistant asks you something back, the tablet listens again without the wake word.", color = TextDim, fontSize = 13.sp)
                 Toggle("Only one tablet answers", settings.oneTabletAnswers) { settings.oneTabletAnswers = it }
                 Text("If several tablets hear the wake word, only the first one responds.", color = TextDim, fontSize = 13.sp)
+                if (settings.wakeWord.isNotEmpty()) {
+                    Toggle("Talk right after the wake word", settings.quickStart) { settings.quickStart = it }
+                    Text("No chime: start your command straight after the wake word, in one breath.", color = TextDim, fontSize = 13.sp)
+                }
                 Toggle("Let Home Assistant pause the wake word", settings.remoteWakeControl) { settings.remoteWakeControl = it }
                 Text("Automations can send command_wake_word_detection with turn_off or turn_on, like the Companion app.", color = TextDim, fontSize = 13.sp)
                 if (settings.wakePaused) Row(verticalAlignment = Alignment.CenterVertically) {
