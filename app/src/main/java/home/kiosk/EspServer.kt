@@ -102,6 +102,9 @@ class EspServer(
         fun sendAudio(bytes: ByteArray, len: Int) { if (!ended) send(espAudio(bytes, len)) }
         fun endAudio() { if (!ended) send(espAudioEnd()) }
 
+        /** The reply finished (or there was none): HA keeps the satellite "responding" until it hears this. */
+        fun replyFinished() { send(espAnnounceFinished()) }
+
         /**
          * Stops the run (start = false), unless HA already ended it or a newer run has replaced it: a late cancel
          * must not stop that one.

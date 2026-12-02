@@ -30,6 +30,14 @@ class EspApiTest {
         same(EspGolden.TABLET_AUDIO, espAudio(ByteArray(8) { it.toByte() }, 8))
         same(EspGolden.TABLET_AUDIO_END, espAudioEnd())
         same(EspGolden.TABLET_STOP, espVoiceStop())
+        same(EspGolden.TABLET_REPLY_FINISHED, espAnnounceFinished())
+    }
+
+    @Test fun replyUrlUsesTheAddressLightHAKnows() {
+        val base = "https://ha.example.com/"
+        assertEquals("https://ha.example.com/api/tts_proxy/abc.mp3?x=1", espReplyUrl("http://192.168.1.10:8123/api/tts_proxy/abc.mp3?x=1", base))
+        assertEquals("https://ha.example.com/api/tts_proxy/abc.mp3", espReplyUrl("/api/tts_proxy/abc.mp3", base))
+        assertEquals("http://192.168.1.10:8123/api/x", espReplyUrl("http://192.168.1.10:8123/api/x", ""))
     }
 
     @Test fun audioSendsOnlyTheBytesRead() {

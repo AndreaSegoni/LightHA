@@ -51,6 +51,8 @@ object EspGolden {
     const val TABLET_AUDIO_END = "00026a1001"
     /** VoiceAssistantRequest(start = false): the tablet cancels the run. */
     const val TABLET_STOP = "00005a"
+    /** VoiceAssistantAnnounceFinished(success=True), id 120: also sent after a voice reply. */
+    const val TABLET_REPLY_FINISHED = "0002780801"
 
     fun bytes(hex: String): ByteArray = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 }

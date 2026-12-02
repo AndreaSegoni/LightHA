@@ -506,8 +506,9 @@ class Voice(
                     // HA sends run-end before a timeout error: give that error a moment so it shows instead of a blank bubble.
                     if (done.phase == VoicePhase.DONE && done.ttsUrl == null) delay(500)
                     done.ttsUrl?.let { url ->
-                        if (withTimeoutOrNull(PLAY_MS) { play(if (url.startsWith("http")) url else baseUrl.trimEnd('/') + url) } == null) Log.w(TAG, "tts playback timed out")
+                        if (withTimeoutOrNull(PLAY_MS) { play(espReplyUrl(url, baseUrl)) } == null) Log.w(TAG, "tts playback timed out")
                     }
+                    withContext(Dispatchers.IO) { r.replyFinished() }
                     _state.update { it?.takeIf { s -> s.phase == VoicePhase.ERROR } ?: it?.copy(phase = VoicePhase.DONE) }
                     if (_state.value?.quiet != true) delay(4_000)
                     ""

@@ -119,6 +119,7 @@ object EspMsg {
     const val VOICE_RESPONSE = 91
     const val VOICE_EVENT = 92
     const val VOICE_AUDIO = 106
+    const val ANNOUNCE_FINISHED = 120
     const val VOICE_CONFIG_REQUEST = 121
     const val VOICE_CONFIG_RESPONSE = 122
     const val VOICE_SET_CONFIG = 123
@@ -260,6 +261,19 @@ fun espVoiceStop() = EspFrames.encode(EspMsg.VOICE_REQUEST)
 
 fun espAudio(pcm: ByteArray, len: Int) = EspFrames.encode(EspMsg.VOICE_AUDIO, ProtoWriter().bytes(1, pcm, len).toByteArray())
 fun espAudioEnd() = EspFrames.encode(EspMsg.VOICE_AUDIO, ProtoWriter().bool(2, true).toByteArray())
+
+/** Tells HA the reply finished playing (HA uses the announce message for TTS too); it's what moves the satellite back to idle. */
+fun espAnnounceFinished() = EspFrames.encode(EspMsg.ANNOUNCE_FINISHED, ProtoWriter().bool(1, true).toByteArray())
+
+/**
+ * HA sends the reply's URL using its own internal address, which a tablet on another network (or HTTPS-only setups)
+ * may not reach. Keep HA's path and query but use the address LightHA already talks to HA on.
+ */
+fun espReplyUrl(url: String, baseUrl: String): String {
+    if (!url.startsWith("http")) return baseUrl.trimEnd('/') + url
+    val path = url.indexOf('/', url.indexOf("://") + 3)
+    return if (path < 0 || baseUrl.isBlank()) url else baseUrl.trimEnd('/') + url.substring(path)
+}
 
 // What HA sends.
 
