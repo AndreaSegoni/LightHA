@@ -160,6 +160,9 @@ class MainActivity : ComponentActivity() {
         if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
             settings.espSeed = java.util.UUID.randomUUID().toString()
         lifecycleScope.launch { snapshotFlow { settings.espSatellite }.collect { on -> withContext(Dispatchers.IO) { if (on) { esp.start(); announceEsp() } else { mdns.unregister(); esp.stop() } } } }
+        // The foreground service (notification text, background connection) follows the satellite and its setting.
+        lifecycleScope.launch { esp.status.collect { satelliteConnected.value = it is EspStatus.Connected } }
+        lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
         // An Assist turn holds the mic, so a call coming in then gets "busy".
         val intercom = Intercom(this, lifecycleScope, settings, busy = { voice.state.value != null }, onRing = ::wakeScreen).also { this.intercom = it }
         lifecycleScope.launch { snapshotFlow { settings.intercomCall to settings.intercomReceive }.collect { intercom.apply(it.first, it.second) } }
@@ -302,7 +305,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        applyService() // Android 12+ only lets a visible app start it
+    }
+
+    /** Runs [SatelliteService] while the satellite and "Keep connected in the background" are on; starting waits for a visible activity. */
+    private fun applyService() {
+        if (!(settings.espSatellite && settings.espKeepConnected)) SatelliteService.stop(this)
+        else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) SatelliteService.start(this)
+    }
+
     override fun onDestroy() {
+        SatelliteService.stop(this) // the server stops below, so there's nothing left to keep alive; onStart brings it back after a recreate
         stopTimer()
         wake?.stop()
         mdns.unregister()

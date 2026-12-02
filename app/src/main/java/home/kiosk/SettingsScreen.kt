@@ -500,6 +500,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Act as an ESPHome voice satellite", settings.espSatellite) { settings.espSatellite = it }
                 Text("Home Assistant adds this tablet as an ESPHome voice device, the same kind as the Voice Preview Edition. Voice then goes through that device.", color = TextDim, fontSize = 13.sp)
                 if (settings.espSatellite) {
+                    Toggle("Keep connected in the background", settings.espKeepConnected) { settings.espKeepConnected = it }
+                    Text("Stays connected to Home Assistant while another app is in front, with a notification in the status bar. Uses a little more battery.", color = TextDim, fontSize = 13.sp)
                     Text(when (val s = espStatus) {
                         EspStatus.Off, EspStatus.Waiting -> "Waiting for Home Assistant"
                         is EspStatus.Connected -> "Connected to Home Assistant"
