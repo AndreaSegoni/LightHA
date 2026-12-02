@@ -113,6 +113,15 @@ class VoiceTest {
         assertEquals(false, voiceStep(VoiceState(handler = 1), ev("""{"type":"error","data":{"code":"stt-no-text-recognized"}}""")).quiet)
     }
 
+    @Test fun runStartWithoutAudioAddressIsFine() {
+        val s = voiceStep(VoiceState(), ev("""{"type":"run-start","data":{"runner_data":{"stt_binary_handler_id":2}}}"""), early = true)
+        assertEquals(2, s.handler)
+        assertEquals(null, s.streamUrl)
+        assertEquals(null, s.conversationId)
+        // Without an address there's nothing to start early.
+        assertEquals(VoicePhase.LISTENING, voiceStep(s, ev(startStreaming), early = true).phase)
+    }
+
     @Test fun mp3FrameHeaders() {
         assertEquals(Mp3Frame(192, 24000, 1, 576), mp3Frame(0xFF, 0xF3, 0x84, 0xC4)) // MPEG-2, 64 kbps, mono
         assertEquals(Mp3Frame(384, 24000, 1, 576), mp3Frame(0xFF, 0xF3, 0xC4, 0xC4)) // what Pocket TTS via HA sends
