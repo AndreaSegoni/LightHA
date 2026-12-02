@@ -10,7 +10,7 @@ class AssistantTest {
         assertEquals(120, assistantHeightDp(1))
         assertEquals(152, assistantHeightDp(2))
         assertEquals(120, assistantHeightDp(9))
-        assertEquals(103, assistantWidthDp(120))
+        assertEquals(102, assistantWidthDp(120)) // 120 * 6 / 7, rounded down
     }
 
     @Test fun bottomBubbleCharacterIsSmallerThanTheCornerOne() {
