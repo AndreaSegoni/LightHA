@@ -84,5 +84,32 @@ object EspGolden {
     /** DisconnectRequest (5), sent to every connection ~100 ms after the key changes, like ESPHome firmware. */
     const val TABLET_DISCONNECT_REQ = "000005"
 
+    // Step 3 (aioesphomeapi 46.30.0). Flags: VOICE_ASSISTANT 1 | API_AUDIO 4 | TIMERS 8 | ANNOUNCE 16 |
+    // START_CONVERSATION 32 = 61; plus WAKE_WORD_AUDIO 128 = 189 when "Let Home Assistant double-check the wake word" is on.
+    const val TABLET_DEVICE_INFO_STEP3 = "00700a120e6c6967687468612d6131623263331a1130323a34433a34383a41313a42323a43332209323032362e31322e3032064b46545257494210546865446576526f2e4c6967687448414a05302e392e306206416d617a6f6e6a0e4c696768744841204b465452574988013d980101d00101"
+    const val TABLET_DEVICE_INFO_STEP3_VERIFY = "00710a120e6c6967687468612d6131623263331a1130323a34433a34383a41313a42323a43332209323032362e31322e3032064b46545257494210546865446576526f2e4c6967687448414a05302e392e306206416d617a6f6e6a0e4c696768744841204b46545257498801bd01980101d00101"
+    const val TABLET_CAPABILITIES_STEP3 = "000496011202083d"
+    const val TABLET_CAPABILITIES_STEP3_VERIFY = "00059601120308bd01"
+    /** HA subscribes with API_AUDIO (1) + WAKE_WORD_AUDIO (8) only when Labs next-gen voice can verify every active wake word. */
+    const val HA_SUBSCRIBE_VOICE_VERIFY = "00045908011009"
+    /**
+     * Wake word start when HA asked for wake word audio: phrase "Okay Nabu", id "okay_nabu", wake_word_audio_bytes 48000
+     * (1.5 s of 16 kHz 16-bit mono pre-roll, streamed first), probability 0.97, cutoff 0.5.
+     */
+    const val TABLET_START_VERIFY = "002f5a0801180122051d0000803f2a094f6b6179204e61627532096f6b61795f6e6162753880f70245ec51783f4d0000003f"
+    /** HA's verifier says the wake word was a false trigger: end the turn silently. */
+    const val HA_EVENT_WAKE_WORD_REJECTED = "00025c080d"
+    /** AnnounceRequest (119): media_id, text, preannounce_media_id. */
+    const val HA_ANNOUNCE = "008401770a2e687474703a2f2f3139322e3136382e312e31303a383132332f6170692f7474735f70726f78792f6162632e6d7033120f44696e6e65722069732072656164791a41687474703a2f2f3139322e3136382e312e31303a383132332f6170692f6173736973745f736174656c6c6974652f7374617469632f616e6e6f756e63652e6d7033"
+    /** AnnounceRequest with start_conversation = true and a relative media_id (ask_question / start_conversation). */
+    const val HA_START_CONVERSATION = "0033770a142f6170692f7474735f70726f78792f712e6d70331219476172616765206973206f70656e2e20436c6f73652069743f2001"
+    /** AnnounceFinished(success = false): couldn't play. (success = true is TABLET_REPLY_FINISHED.) */
+    const val TABLET_ANNOUNCE_FAILED = "000078"
+    /** TimerEvent (115): started / updated (paused: is_active false) / cancelled / finished. */
+    const val HA_TIMER_STARTED = "001373120274311a0570697a7a6120d80428d8043001"
+    const val HA_TIMER_PAUSED = "0013730801120274311a0570697a7a6120d804289c03"
+    const val HA_TIMER_CANCELLED = "0010730802120274311a0570697a7a6120d804"
+    const val HA_TIMER_FINISHED = "000873080312027432203c"
+
     fun bytes(hex: String): ByteArray = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 }
