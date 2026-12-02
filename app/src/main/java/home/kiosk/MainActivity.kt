@@ -723,7 +723,9 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 
     val talking by voice.state.collectAsStateWithLifecycle()
     val level by voice.level.collectAsStateWithLifecycle()
-    if (settings.assistantCharacter) AssistantOverlay(
+    if (settings.assistantCharacter && settings.assistantPlacement == 1) talking?.let { s ->
+        VoiceOverlay(s, level, onClose = voice::stop, foot = { AssistantFoot(settings.assistantStyle, s, level, settings.assistantSize) })
+    } else if (settings.assistantCharacter) AssistantOverlay(
         talking, level, settings.assistantStyle, settings.assistantCorner, settings.assistantSize,
         showIdle = settings.assistantShowIdle, hideIdle = saver,
         canTalk = settings.voiceButton || settings.wakeWord.isNotEmpty(),

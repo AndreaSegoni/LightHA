@@ -105,6 +105,8 @@ class Settings(private val prefs: SharedPreferences) {
     var assistantSize by int("assistant_size", 1)
     /** Keep the character on screen between conversations; off = it pops up only while you talk. */
     var assistantShowIdle by bool("assistant_show_idle", false)
+    /** Where the character lives: 0 = in a corner with its own speech bubble, 1 = in the bottom bubble instead of the colour bar. */
+    var assistantPlacement by int("assistant_placement", 0)
     /** Intercom: call other tablets from the header button. Only listens for their beacons. */
     var intercomCall by bool("intercom_call", false)
     /** Intercom: take calls. Opens the call port and announces this tablet on the LAN. Separate from [intercomCall]. */

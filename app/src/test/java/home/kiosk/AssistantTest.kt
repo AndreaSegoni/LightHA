@@ -13,6 +13,13 @@ class AssistantTest {
         assertEquals(103, assistantWidthDp(120))
     }
 
+    @Test fun bottomBubbleCharacterIsSmallerThanTheCornerOne() {
+        assertEquals(56, assistantFootHeightDp(0))
+        assertEquals(72, assistantFootHeightDp(1))
+        assertEquals(96, assistantFootHeightDp(2))
+        for (i in 0..2) assertTrue(assistantFootHeightDp(i) < assistantHeightDp(i))
+    }
+
     @Test fun bubbleIsClampedToWhatTheScreenLeaves() {
         assertEquals(360, assistantBubbleMaxWidthDp(1280, 152))
         assertEquals(160, assistantBubbleMaxWidthDp(300, 152))

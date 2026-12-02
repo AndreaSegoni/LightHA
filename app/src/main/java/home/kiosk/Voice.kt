@@ -510,7 +510,7 @@ private val BarColors get() = listOf(Amber, Color(0xFFFF7A45), Color(0xFFE85D9E)
  * swells with your voice. Tapping the bubble cancels the turn.
  */
 @Composable
-fun VoiceOverlay(s: VoiceState, level: Float, onClose: () -> Unit) {
+fun VoiceOverlay(s: VoiceState, level: Float, onClose: () -> Unit, foot: (@Composable () -> Unit)? = null) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Column(
             Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth().shadow(24.dp, RoundedCornerShape(28.dp))
@@ -527,7 +527,7 @@ fun VoiceOverlay(s: VoiceState, level: Float, onClose: () -> Unit) {
                 s.reply.isNotEmpty() -> Text(s.reply, color = Color.White, fontSize = 17.sp)
                 s.phase == VoicePhase.THINKING -> Text("…", color = Color.White, fontSize = 17.sp)
             }
-            VoiceBar(s.phase, level, Modifier.fillMaxWidth().height(30.dp))
+            if (foot != null) foot() else VoiceBar(s.phase, level, Modifier.fillMaxWidth().height(30.dp))
         }
     }
 }

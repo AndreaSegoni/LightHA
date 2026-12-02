@@ -462,10 +462,14 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                         key(settings.assistantStyle) { AssistantCharacter(settings.assistantStyle, AssistantMode.IDLE, 0f, 72) }
                         Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb"), settings.assistantStyle) { settings.assistantStyle = it }
                     }
-                    Choices(listOf(0 to "Bottom right", 1 to "Bottom left"), settings.assistantCorner) { settings.assistantCorner = it }
+                    Choices(listOf(0 to "Corner", 1 to "In the bottom bubble"), settings.assistantPlacement) { settings.assistantPlacement = it }
+                    Text("Corner: it pops up beside the dashboard with its own speech bubble. In the bottom bubble: it takes the place of the colour bar under the reply.", color = TextDim, fontSize = 13.sp)
+                    if (settings.assistantPlacement == 0) Choices(listOf(0 to "Bottom right", 1 to "Bottom left"), settings.assistantCorner) { settings.assistantCorner = it }
                     Choices(listOf(0 to "Small", 1 to "Medium", 2 to "Large"), settings.assistantSize) { settings.assistantSize = it }
-                    Toggle("Keep it on screen", settings.assistantShowIdle) { settings.assistantShowIdle = it }
-                    Text("Stays in its corner between conversations. Tap it to talk.", color = TextDim, fontSize = 13.sp)
+                    if (settings.assistantPlacement == 0) {
+                        Toggle("Keep it on screen", settings.assistantShowIdle) { settings.assistantShowIdle = it }
+                        Text("Stays in its corner between conversations. Tap it to talk.", color = TextDim, fontSize = 13.sp)
+                    }
                 }
             }
 

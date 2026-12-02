@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -72,6 +73,9 @@ fun assistantMode(s: VoiceState?) = when (s?.phase) {
 
 /** Character height in dp for Settings' small / medium / large. */
 fun assistantHeightDp(size: Int) = when (size) { 0 -> 88; 2 -> 152; else -> 120 }
+
+/** Height in dp when the character sits in the bottom bubble: smaller than in a corner so the bubble stays slim. */
+fun assistantFootHeightDp(size: Int) = when (size) { 0 -> 56; 2 -> 96; else -> 72 }
 
 /** The drawing is 120 wide by 140 tall. */
 fun assistantWidthDp(heightDp: Int) = heightDp * 6 / 7
@@ -385,6 +389,14 @@ fun AssistantOverlay(
             }
             if (right) { say(); face() } else { face(); say() }
         }
+    }
+}
+
+/** The character centred at the foot of [VoiceOverlay], in place of its colour bar. */
+@Composable
+fun AssistantFoot(style: Int, s: VoiceState, level: Float, size: Int) {
+    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+        AssistantCharacter(style, assistantMode(s), level, assistantFootHeightDp(size))
     }
 }
 
