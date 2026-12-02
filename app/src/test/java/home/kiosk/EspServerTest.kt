@@ -19,9 +19,14 @@ class EspServerTest {
     private val identity = EspIdentity("lightha-a1b2c3", "02:4C:48:A1:B2:C3", "KFTRWI", "Amazon", "LightHA KFTRWI", "0.9.0")
     private lateinit var server: EspServer
     private val sockets = ArrayList<Socket>()
+    /** What the server's key store holds; tests set it to play a tablet that's already provisioned. */
+    @Volatile private var stored: ByteArray? = null
+    @Volatile private var keyChanges = 0
+    private val psk = EspGolden.bytes(EspGolden.NOISE_PSK)
 
     @Before fun setUp() {
-        server = EspServer(0, { identity }, { EspWakeWord("okay_nabu", "Okay Nabu") })
+        server = EspServer(0, { identity }, { EspWakeWord("okay_nabu", "Okay Nabu") },
+            noiseKey = { stored }, saveNoiseKey = { stored = it }, keyChanged = { keyChanges++ })
         server.start()
     }
 
@@ -62,7 +67,7 @@ class EspServerTest {
         s.send(EspGolden.HA_VOICE_CONFIG)
         s.send(EspGolden.HA_SUBSCRIBE_VOICE) // no reply
         s.expect(
-            EspGolden.TABLET_HELLO, EspGolden.TABLET_DEVICE_INFO, EspGolden.TABLET_LIST_DONE, EspGolden.TABLET_CAPABILITIES,
+            EspGolden.TABLET_HELLO, EspGolden.TABLET_DEVICE_INFO_NOISE, EspGolden.TABLET_LIST_DONE, EspGolden.TABLET_CAPABILITIES,
             EspGolden.TABLET_PONG, EspGolden.TABLET_VOICE_CONFIG,
         )
         waitFor("ready") { server.ready }
@@ -116,13 +121,136 @@ class EspServerTest {
         s.expect(EspGolden.TABLET_START)
     }
 
-    @Test fun aSecondConnectionIsClosedAtOnce() {
-        val first = connect()
-        setup(first)
-        val second = connect()
-        assertEquals(-1, second.getInputStream().read())
-        first.send(EspGolden.HA_PING) // the first is unaffected
-        first.expect(EspGolden.TABLET_PONG)
+    @Test fun aFifthConnectionIsRefusedButFourAreServed() {
+        val open = List(4) { connect().also { s -> s.send(EspGolden.HA_HELLO); s.expect(EspGolden.TABLET_HELLO) } }
+        val fifth = connect()
+        assertEquals(-1, fifth.getInputStream().read())
+        open.first().send(EspGolden.HA_PING) // the others are unaffected
+        open.first().expect(EspGolden.TABLET_PONG)
+    }
+
+    @Test fun twoConnectionsAreServedAndVoiceGoesToTheLatestSubscriber() {
+        val a = connect()
+        setup(a)
+        val b = connect()
+        setup(b)
+        val run = server.startRun("Okay Nabu")!!
+        b.expect(EspGolden.TABLET_START) // b subscribed last
+        a.send(EspGolden.HA_PING) // a is still served
+        a.expect(EspGolden.TABLET_PONG)
+        a.send(EspGolden.HA_VOICE_RESPONSE) // not the run's connection: ignored
+        b.send(EspGolden.HA_VOICE_RESPONSE)
+        assertEquals(EspEvent.ACCEPTED, run.next().type)
+        b.close()
+        assertTrue(runBlocking { withTimeout(5_000) { run.events.receiveCatching().isClosed } }) // its run ends with it
+        assertTrue(server.ready) // a still can take runs
+        assertNotNull(server.startRun(null))
+        a.expect(EspGolden.TABLET_START_TAP)
+    }
+
+    /** Home Assistant's side of an encrypted connection, built from the same Noise code. */
+    private inner class NoiseClient(private val s: Socket, key: ByteArray) {
+        private val noise = EspNoiseInitiator(key)
+        private val input = DataInputStream(s.getInputStream())
+
+        /** The client hello, the ServerHello check and the first handshake message. */
+        fun begin() {
+            s.send("010000")
+            s.expect(EspGolden.NOISE_SERVER_HELLO)
+            s.getOutputStream().apply { write(espNoiseFrame(byteArrayOf(0) + noise.writeMsg1())); flush() }
+        }
+
+        fun finish() {
+            assertEquals(1, input.read())
+            val msg = ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
+            assertEquals(0, msg[0].toInt())
+            assertTrue(noise.readMsg2(msg.copyOfRange(1, msg.size)))
+        }
+
+        fun handshake() { begin(); finish() }
+
+        fun send(frame: ByteArray) {
+            val (type, payload) = EspFrameDecoder().feed(frame).single()
+            val inner = byteArrayOf((type ushr 8).toByte(), type.toByte(), (payload.size ushr 8).toByte(), payload.size.toByte()) + payload
+            s.getOutputStream().apply { write(espNoiseFrame(noise.encrypt(inner))); flush() }
+        }
+
+        fun receive(): Pair<Int, ByteArray> {
+            assertEquals(1, input.read())
+            val plain = noise.decrypt(ByteArray(input.readUnsignedShort()).also { input.readFully(it) })
+            return (((plain[0].toInt() and 0xFF) shl 8) or (plain[1].toInt() and 0xFF)) to plain.copyOfRange(4, plain.size)
+        }
+
+        /** Hello and its answer: the connection is usable. */
+        fun hello() {
+            send(EspGolden.bytes(EspGolden.HA_HELLO))
+            assertEquals(EspMsg.HELLO_RESPONSE, receive().first)
+        }
+    }
+
+    @Test fun haProvisionsAKeyOverTheZeroKeyConnection() {
+        val s = connect()
+        val c = NoiseClient(s, ByteArray(32))
+        c.handshake()
+        c.hello()
+        c.send(EspFrames.encode(EspMsg.NOISE_SET_KEY, EspGolden.bytes(EspGolden.HA_SET_KEY_PAYLOAD)))
+        val (type, payload) = c.receive()
+        assertEquals(EspMsg.NOISE_SET_KEY_RESPONSE, type)
+        assertArrayEquals(EspGolden.bytes(EspGolden.TABLET_SET_KEY_OK_PAYLOAD), payload)
+        assertArrayEquals(psk, stored)
+        assertEquals(1, keyChanges)
+        // About 100 ms later the tablet asks HA to reconnect, then hangs up.
+        assertArrayEquals(EspGolden.bytes(EspGolden.TABLET_DISCONNECT_REQ), EspFrames.encode(c.receive().first))
+        assertEquals(-1, s.getInputStream().read())
+    }
+
+    @Test fun anEmptyKeyOverEncryptionClearsTheStoredKey() {
+        stored = psk
+        val c = NoiseClient(connect(), psk)
+        c.handshake()
+        c.hello()
+        c.send(EspFrames.encode(EspMsg.NOISE_SET_KEY))
+        assertArrayEquals(EspGolden.bytes(EspGolden.TABLET_SET_KEY_OK_PAYLOAD), c.receive().second)
+        assertNull(stored)
+        assertEquals(EspMsg.DISCONNECT_REQUEST, c.receive().first)
+    }
+
+    @Test fun aKeyThatIsNotBase64Of32BytesIsRefused() {
+        val c = NoiseClient(connect(), ByteArray(32))
+        c.handshake()
+        c.send(EspFrames.encode(EspMsg.NOISE_SET_KEY, "not a key".toByteArray()))
+        assertEquals(0, c.receive().second.size) // success = false
+        assertNull(stored)
+    }
+
+    @Test fun theStoredKeyIsServedAndPlaintextIsRefused() {
+        stored = psk
+        val c = NoiseClient(connect(), psk)
+        c.handshake()
+        c.hello()
+        val plain = connect()
+        plain.send(EspGolden.HA_HELLO)
+        plain.expect(EspGolden.PLAIN_REJECT)
+        assertEquals(-1, plain.getInputStream().read())
+    }
+
+    @Test fun aWrongKeyGetsTheMacFailureReply() {
+        stored = psk
+        val s = connect()
+        NoiseClient(s, ByteArray(32)).begin()
+        s.expect(EspGolden.NOISE_REJECT_MAC)
+        assertEquals(-1, s.getInputStream().read())
+    }
+
+    @Test fun plaintextCannotSetAKey() {
+        val s = connect()
+        setup(s)
+        s.getOutputStream().apply { write(EspFrames.encode(EspMsg.NOISE_SET_KEY, EspGolden.bytes(EspGolden.HA_SET_KEY_PAYLOAD))); flush() }
+        s.expect("00007d") // NoiseEncryptionSetKeyResponse(success = false)
+        assertNull(stored)
+        assertEquals(0, keyChanges)
+        s.send(EspGolden.HA_PING) // and the connection carries on
+        s.expect(EspGolden.TABLET_PONG)
     }
 
     @Test fun disconnectIsAnsweredAndTheServerWaitsAgain() {
@@ -148,7 +276,7 @@ class EspServerTest {
 
     @Test fun anUnreadableStreamClosesTheConnection() {
         val s = connect()
-        s.send("010000")
+        s.send("0200")
         assertEquals(-1, s.getInputStream().read())
         waitFor("waiting") { server.status.value == EspStatus.Waiting }
     }

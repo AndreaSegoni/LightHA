@@ -19,7 +19,7 @@ class EspApiTest {
 
     @Test fun tabletMessagesMatchTheLibraryByteForByte() {
         same(EspGolden.TABLET_HELLO, espHello(id))
-        same(EspGolden.TABLET_DEVICE_INFO, espDeviceInfo(id))
+        same(EspGolden.TABLET_DEVICE_INFO_NOISE, espDeviceInfo(id))
         same(EspGolden.TABLET_LIST_DONE, espListDone())
         same(EspGolden.TABLET_PONG, espPong())
         same(EspGolden.TABLET_DISCONNECT_OK, espDisconnectOk())
@@ -32,6 +32,19 @@ class EspApiTest {
         same(EspGolden.TABLET_STOP, espVoiceStop())
         same(EspGolden.TABLET_REPLY_FINISHED, espAnnounceFinished())
     }
+
+    @Test fun keyProvisioningMessagesMatchTheLibrary() {
+        assertEquals(EspMsg.NOISE_SET_KEY, 124)
+        same(EspGolden.TABLET_DISCONNECT_REQ, espDisconnectRequest())
+        assertArrayEquals(EspGolden.bytes(EspGolden.TABLET_SET_KEY_OK_PAYLOAD), frame(bytesHex(espSetKeyResponse(true))).second)
+        assertEquals(EspMsg.NOISE_SET_KEY_RESPONSE, frame(bytesHex(espSetKeyResponse(false))).first)
+        assertEquals(0, frame(bytesHex(espSetKeyResponse(false))).second.size)
+        val key = decodeEspSetKey(EspGolden.bytes(EspGolden.HA_SET_KEY_PAYLOAD))
+        assertEquals(44, key.size)
+        assertEquals(0, decodeEspSetKey(ByteArray(0)).size)
+    }
+
+    private fun bytesHex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
     @Test fun replyUrlUsesTheAddressLightHAKnows() {
         val base = "https://ha.example.com/"

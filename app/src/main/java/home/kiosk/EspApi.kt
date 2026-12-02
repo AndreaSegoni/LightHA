@@ -123,6 +123,8 @@ object EspMsg {
     const val VOICE_CONFIG_REQUEST = 121
     const val VOICE_CONFIG_RESPONSE = 122
     const val VOICE_SET_CONFIG = 123
+    const val NOISE_SET_KEY = 124
+    const val NOISE_SET_KEY_RESPONSE = 125
     const val CAPABILITIES_REQUEST = 149
     const val CAPABILITIES_RESPONSE = 150
 }
@@ -223,6 +225,12 @@ fun espHello(id: EspIdentity) = EspFrames.encode(EspMsg.HELLO_RESPONSE,
 
 fun espAuthResponse() = EspFrames.encode(EspMsg.AUTH_RESPONSE)
 fun espDisconnectOk() = EspFrames.encode(EspMsg.DISCONNECT_RESPONSE)
+
+/** We ask HA to disconnect, as ESPHome firmware does after its key changes: HA then reconnects with the new one. */
+fun espDisconnectRequest() = EspFrames.encode(EspMsg.DISCONNECT_REQUEST)
+
+/** Answer to HA's set-key request; success = false is an empty message. */
+fun espSetKeyResponse(ok: Boolean) = EspFrames.encode(EspMsg.NOISE_SET_KEY_RESPONSE, ProtoWriter().bool(1, ok).toByteArray())
 fun espPong() = EspFrames.encode(EspMsg.PING_RESPONSE)
 fun espListDone() = EspFrames.encode(EspMsg.LIST_ENTITIES_DONE)
 
@@ -232,7 +240,7 @@ private const val VOICE_FLAGS = 5L
 fun espDeviceInfo(id: EspIdentity) = EspFrames.encode(EspMsg.DEVICE_INFO_RESPONSE,
     ProtoWriter().string(2, id.name).string(3, id.mac).string(4, "2026.12.0").string(6, id.model)
         .string(8, "TheDevRo.LightHA").string(9, id.version).string(12, id.manufacturer).string(13, id.friendlyName)
-        .uint(17, VOICE_FLAGS).toByteArray())
+        .uint(17, VOICE_FLAGS).bool(19, true).bool(26, true).toByteArray()) // 19/26: encryption supported, and HA may set the key itself
 
 fun espCapabilities() = EspFrames.encode(EspMsg.CAPABILITIES_RESPONSE,
     ProtoWriter().message(2, ProtoWriter().uint(1, VOICE_FLAGS).toByteArray()).toByteArray())
@@ -302,6 +310,14 @@ fun decodeEspSubscribe(payload: ByteArray): EspSubscribe {
         else -> false
     } }
     return EspSubscribe(on, flags)
+}
+
+/** NoiseEncryptionSetKeyRequest: HA puts the base64 text of the 32-byte key in `key`; empty means "forget the key". */
+fun decodeEspSetKey(payload: ByteArray): ByteArray {
+    var key = ByteArray(0)
+    val r = ProtoReader(payload)
+    r.fields { f, w -> if (f == 1 && w == 2) { key = r.bytes(); true } else false }
+    return key
 }
 
 fun decodeEspVoiceResponse(payload: ByteArray): EspVoiceResponse {
