@@ -363,6 +363,20 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                     else "Home Assistant can start a check with command_update; Android asks before installing. For tablets too old for Obtainium.",
                     color = TextDim, fontSize = 13.sp,
                 )
+                var checking by remember { mutableStateOf(false) }
+                var checkResult by remember { mutableStateOf("") }
+                val checkScope = rememberCoroutineScope()
+                OutlinedButton(
+                    enabled = !checking,
+                    onClick = {
+                        checking = true; checkResult = "Checking..."
+                        checkScope.launch {
+                            checkResult = runCatching { Updater.update(context) }.getOrElse { "failed: ${it.message ?: it}" }
+                            checking = false
+                        }
+                    },
+                ) { Text(if (checking) "Checking..." else "Check for updates now") }
+                if (checkResult.isNotEmpty()) Text(checkResult, color = TextDim, fontSize = 13.sp)
             }
 
             if (page == PAGE_TABLET) Group("Sensors") {

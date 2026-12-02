@@ -123,7 +123,10 @@ class MainActivity : ComponentActivity() {
         applyWindow()
         // Device owner installs without asking, so keep up with releases on our own. Others update from HA (command_update) or Obtainium.
         if (Updater.silent(this)) lifecycleScope.launch {
-            while (true) { if (settings.selfUpdate) Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }); delay(6 * 3_600_000L) }
+            while (true) {
+                Log.i("Updater", if (settings.selfUpdate) "checked: " + runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" } else "skipped: Update LightHA by itself is off")
+                delay(6 * 3_600_000L)
+            }
         }
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
