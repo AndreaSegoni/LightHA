@@ -53,6 +53,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -381,6 +383,20 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     else "Home Assistant can start a check with command_update; Android asks before installing. For tablets too old for Obtainium.",
                     color = TextDim, fontSize = 13.sp,
                 )
+                var checking by remember { mutableStateOf(false) }
+                var checkResult by remember { mutableStateOf("") }
+                val checkScope = rememberCoroutineScope()
+                OutlinedButton(
+                    enabled = !checking,
+                    onClick = {
+                        checking = true; checkResult = "Checking..."
+                        checkScope.launch {
+                            checkResult = runCatching { Updater.update(context) }.getOrElse { "failed: ${it.message ?: it}" }
+                            checking = false
+                        }
+                    },
+                ) { Text(if (checking) "Checking..." else "Check for updates now") }
+                if (checkResult.isNotEmpty()) Text(checkResult, color = TextDim, fontSize = 13.sp)
             }
 
             if (page == PAGE_TABLET) Group("Sensors") {
@@ -389,6 +405,31 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     "Adds a ${Build.MODEL} device in Home Assistant with battery, charger, screen, volume, Wi-Fi signal, light level, current view, app memory and start time, plus camera motion when that's on. Home Assistant can also wake the screen or turn it off, start the screensaver, set brightness and volume, open a view or an app and reload. Works with any account.",
                     color = TextDim, fontSize = 13.sp,
                 )
+                if (settings.reportSensors) {
+                    Text("Sensors to report", color = Color.White, fontSize = 15.sp)
+                    REPORTABLE_SENSORS.chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth()) {
+                            pair.forEach { (id, name) ->
+                                val allowed = settings.allowsSensor(id)
+                                Row(
+                                    Modifier.weight(1f).clickable {
+                                        val ids = settings.reportedSensors.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                        settings.reportedSensors = REPORTABLE_SENSORS.map { it.first }
+                                            .filter { if (it == id) !allowed else it in ids }.joinToString(",")
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(allowed, null, colors = CheckboxDefaults.colors(checkedColor = Amber, checkmarkColor = CardBg, uncheckedColor = TextDim))
+                                    Column(Modifier.padding(start = 8.dp)) {
+                                        Text(name, color = Color.White, fontSize = 14.sp)
+                                        Text(id, color = TextDim, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
             }
 
             if (page == PAGE_VOICE) Group("") {
@@ -531,10 +572,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Show an assistant character", settings.assistantCharacter) { settings.assistantCharacter = it }
                 Text("A small animated helper pops up in a corner with the conversation, instead of the bubble at the bottom.", color = TextDim, fontSize = 13.sp)
                 if (settings.assistantCharacter) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        key(settings.assistantStyle) { AssistantCharacter(settings.assistantStyle, AssistantMode.IDLE, 0f, 72) }
-                        Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb"), settings.assistantStyle) { settings.assistantStyle = it }
-                    }
+                    Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb"), settings.assistantStyle) { settings.assistantStyle = it }
+                    AssistantCustomize(settings)
                     Choices(listOf(0 to "Corner", 1 to "In the bottom bubble"), settings.assistantPlacement) { settings.assistantPlacement = it }
                     Text("Corner: it pops up beside the dashboard with its own speech bubble. In the bottom bubble: it takes the place of the colour bar under the reply.", color = TextDim, fontSize = 13.sp)
                     if (settings.assistantPlacement == 0) Choices(listOf(0 to "Bottom right", 1 to "Bottom left"), settings.assistantCorner) { settings.assistantCorner = it }
@@ -762,6 +801,47 @@ private fun Swatches(colors: List<Color>, selected: Int, pick: (Int) -> Unit) {
                     .padding(6.dp).clip(CircleShape).background(c),
             )
         }
+    }
+}
+
+/** The selected character's colours and parts with a live preview that cycles through its states. Each character keeps its own. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssistantCustomize(settings: Settings) {
+    val style = settings.assistantStyle
+    val opts = assistantOptions(style)
+    val look = lookFor(style) { k, d -> settings.look(k, d) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        key(style) { AssistantPreview(style, look) }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Customize", color = Color.White, fontSize = 15.sp)
+            Text("Reset to default", color = Amber, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
+                opts.forEach { settings.setLook(assistantKey(style, it.id), it.def) }
+            }.padding(vertical = 6.dp))
+        }
+    }
+    opts.forEach { o ->
+        val key = assistantKey(style, o.id)
+        val cur = settings.look(key, o.def)
+        Text(o.label, color = TextDim, fontSize = 13.sp)
+        if (o.choices.isEmpty()) {
+            val sel = if (o.theme) (if (cur in 1 until ASSISTANT_SWATCHES.size) cur else -1) else assistantBodyIndex(look, style)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (o.theme) Text(
+                    "Theme", color = if (sel == -1) CardBg else Color.White, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel == -1) Amber else Chip).clickable { settings.setLook(key, -1) }
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+                ASSISTANT_SWATCHES.forEachIndexed { i, s ->
+                    if (o.theme && i == 0) return@forEachIndexed // Graphite is too dark to light a face
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(Color(s.light))
+                            .border(if (i == sel) 3.dp else 1.dp, if (i == sel) Color.White else Color(0x33FFFFFF), CircleShape)
+                            .clickable { settings.setLook(key, i) },
+                    )
+                }
+            }
+        } else Choices(o.choices, if (o.choices.any { it.first == cur }) cur else o.def) { settings.setLook(key, it) }
     }
 }
 

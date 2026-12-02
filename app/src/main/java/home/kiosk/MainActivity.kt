@@ -154,7 +154,10 @@ class MainActivity : ComponentActivity() {
         applyWindow()
         // Device owner installs without asking, so keep up with releases on our own. Others update from HA (command_update) or Obtainium.
         if (Updater.silent(this)) lifecycleScope.launch {
-            while (true) { if (settings.selfUpdate) Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }); delay(6 * 3_600_000L) }
+            while (true) {
+                Log.i("Updater", if (settings.selfUpdate) "checked: " + runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" } else "skipped: Update LightHA by itself is off")
+                delay(6 * 3_600_000L)
+            }
         }
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
@@ -239,7 +242,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             combine(ha.status, snapshotFlow { settings.reportSensors }) { s, on -> s == Status.CONNECTED && on }
                 .distinctUntilChanged()
-                .collect { if (it) send(sensors.values.toList()) }
+                .collect { if (it) send(sensors.values.filter { s -> settings.allowsSensor(s.id) }) }
         }
         registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         registerReceiver(screen, IntentFilter().apply {
@@ -476,7 +479,7 @@ class MainActivity : ComponentActivity() {
     private val sensors = mutableMapOf<String, Sensor>()
 
     private fun report(vararg changed: Sensor) {
-        val fresh = changed.filter { sensors[it.id] != it }
+        val fresh = changed.filter { settings.allowsSensor(it.id) && sensors[it.id] != it }
         fresh.forEach { sensors[it.id] = it }
         if (settings.reportSensors && ha?.status?.value == Status.CONNECTED) send(fresh)
     }
@@ -808,13 +811,14 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 
     val talking by voice.state.collectAsStateWithLifecycle()
     val level by voice.level.collectAsStateWithLifecycle()
+    val look = lookFor(settings.assistantStyle) { k, d -> settings.look(k, d) }
     if (settings.assistantCharacter && settings.assistantPlacement == 1) talking?.let { s ->
-        VoiceOverlay(s, level, onClose = voice::stop, foot = { AssistantFoot(settings.assistantStyle, s, level, settings.assistantSize) })
+        VoiceOverlay(s, level, onClose = voice::stop, foot = { AssistantFoot(settings.assistantStyle, s, level, settings.assistantSize, look) })
     } else if (settings.assistantCharacter) AssistantOverlay(
         talking, level, settings.assistantStyle, settings.assistantCorner, settings.assistantSize,
         showIdle = settings.assistantShowIdle, hideIdle = saver,
         canTalk = settings.voiceButton || settings.wakeWord.isNotEmpty(),
-        onTalk = { voice.start(settings.voicePipeline) }, onStop = voice::stop,
+        onTalk = { voice.start(settings.voicePipeline) }, onStop = voice::stop, look = look,
     ) else talking?.let { VoiceOverlay(it, level, onClose = voice::stop) }
 
     if (dialing) {
