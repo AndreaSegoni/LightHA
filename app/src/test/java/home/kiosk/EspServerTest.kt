@@ -198,7 +198,7 @@ class EspServerTest {
         assertEquals(EspMsg.NOISE_SET_KEY_RESPONSE, type)
         assertArrayEquals(EspGolden.bytes(EspGolden.TABLET_SET_KEY_OK_PAYLOAD), payload)
         assertArrayEquals(psk, stored)
-        assertEquals(1, keyChanges)
+        waitFor("the key change to be announced") { keyChanges == 1 }
         // About 100 ms later the tablet asks HA to reconnect, then hangs up.
         assertArrayEquals(EspGolden.bytes(EspGolden.TABLET_DISCONNECT_REQ), EspFrames.encode(c.receive().first))
         assertEquals(-1, s.getInputStream().read())
