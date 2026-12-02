@@ -81,6 +81,32 @@ class Settings(private val prefs: SharedPreferences) {
     var noiseSuppression by int("noise_suppression", 0)
     /** Assist pipeline id; empty = HA's preferred pipeline. */
     var voicePipeline by string("voice_pipeline", "")
+    /** Show an AI agent's reply as it's written (pipeline `intent-progress` chat_log_delta), not only when it's done. */
+    var liveReplyText by bool("live_reply_text", true)
+    /** Start the spoken reply while a long AI answer is still being written (`tts_start_streaming`). */
+    var speakEarly by bool("speak_early", false)
+    /** When HA's answer asks something back (`continue_conversation`), listen again without the wake word. */
+    var followUps by bool("follow_ups", false)
+    /** Send the wake word phrase so HA answers on only one tablet when several hear it (`wake_word_phrase`). */
+    var oneTabletAnswers by bool("one_tablet_answers", true)
+    /** Let HA pause/resume the wake word with the Companion-style `command_wake_word_detection` notify command. */
+    var remoteWakeControl by bool("remote_wake_control", true)
+    /** Set by `command_wake_word_detection` turn_off: the chosen [wakeWord] is kept but not listened for. */
+    var wakePaused by bool("wake_paused", false)
+    /** Wake the screen when HA sends a TTS message. */
+    var announceWakesScreen by bool("announce_wakes_screen", false)
+    /** No chime after the wake word; the mic starts at once and buffers until HA is ready, so you can talk straight away. */
+    var quickStart by bool("quick_start", false)
+    /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */
+    var assistantCharacter by bool("assistant_character", false)
+    /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE] or [ASSISTANT_ORB]. */
+    var assistantStyle by int("assistant_style", ASSISTANT_ROBOT)
+    /** Screen corner: 0 bottom right, 1 bottom left. */
+    var assistantCorner by int("assistant_corner", 0)
+    /** Character size: 0 small, 1 medium, 2 large. */
+    var assistantSize by int("assistant_size", 1)
+    /** Keep the character on screen between conversations; off = it pops up only while you talk. */
+    var assistantShowIdle by bool("assistant_show_idle", false)
     /** Intercom: call other tablets from the header button. Only listens for their beacons. */
     var intercomCall by bool("intercom_call", false)
     /** Intercom: take calls. Opens the call port and announces this tablet on the LAN. Separate from [intercomCall]. */
@@ -139,5 +165,9 @@ class Settings(private val prefs: SharedPreferences) {
     private fun int(key: String, def: Int) = Pref(key, def, { k, d -> getInt(k, d) }, { k, v -> putInt(k, v) })
     private fun float(key: String, def: Float) = Pref(key, def, { k, d -> getFloat(k, d) }, { k, v -> putFloat(k, v) })
 }
+
+const val ASSISTANT_ROBOT = 0
+const val ASSISTANT_DRONE = 1
+const val ASSISTANT_ORB = 2
 
 val LocalSettings = compositionLocalOf<Settings> { error("Settings not provided") }
