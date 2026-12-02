@@ -46,6 +46,9 @@ class Settings(private val prefs: SharedPreferences) {
     var motionCamera by int("motion_camera", 1)
     /** Report battery and camera motion to HA as a mobile_app device. */
     var reportSensors by bool("report_sensors", false)
+    /** Sensor ids the user allows to be reported to HA (comma-separated). Default: every id in [REPORTABLE_SENSORS]. */
+    var reportedSensors by string("reported_sensors", REPORTABLE_SENSORS.joinToString(",") { it.first })
+    fun allowsSensor(id: String) = sensorListed(reportedSensors, id)
     /** The mobile_app webhook HA handed out when this tablet registered; empty = not registered yet. */
     var mobileWebhook by string("mobile_webhook", "")
     /** HA's device registry id for this tablet, so Assist timers know where to ring; empty = not looked up yet. */
@@ -167,6 +170,27 @@ class Settings(private val prefs: SharedPreferences) {
     private fun int(key: String, def: Int) = Pref(key, def, { k, d -> getInt(k, d) }, { k, v -> putInt(k, v) })
     private fun float(key: String, def: Float) = Pref(key, def, { k, d -> getFloat(k, d) }, { k, v -> putFloat(k, v) })
 }
+
+/** Every sensor id the tablet can report to HA, with its name. */
+val REPORTABLE_SENSORS = listOf(
+    "battery_level" to "Battery level",
+    "charger" to "Charger",
+    "battery_temperature" to "Battery temperature",
+    "intercom" to "Intercom",
+    "intercom_peer" to "Intercom peer",
+    "intercom_dnd" to "Intercom do not disturb",
+    "view" to "Dashboard view",
+    "app_started" to "App started",
+    "wifi_signal" to "Wifi signal",
+    "light" to "Light",
+    "app_memory" to "App memory",
+    "volume_music" to "Volume music",
+    "screen" to "Screen",
+    "camera_motion" to "Camera motion",
+)
+
+/** Whether [id] is in the comma-separated [csv] (see [Settings.reportedSensors]). */
+fun sensorListed(csv: String, id: String) = csv.split(",").map { it.trim() }.contains(id)
 
 const val ASSISTANT_ROBOT = 0
 const val ASSISTANT_DRONE = 1

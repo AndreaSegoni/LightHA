@@ -196,7 +196,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             combine(ha.status, snapshotFlow { settings.reportSensors }) { s, on -> s == Status.CONNECTED && on }
                 .distinctUntilChanged()
-                .collect { if (it) send(sensors.values.toList()) }
+                .collect { if (it) send(sensors.values.filter { s -> settings.allowsSensor(s.id) }) }
         }
         registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         registerReceiver(screen, IntentFilter().apply {
@@ -401,7 +401,7 @@ class MainActivity : ComponentActivity() {
     private val sensors = mutableMapOf<String, Sensor>()
 
     private fun report(vararg changed: Sensor) {
-        val fresh = changed.filter { sensors[it.id] != it }
+        val fresh = changed.filter { settings.allowsSensor(it.id) && sensors[it.id] != it }
         fresh.forEach { sensors[it.id] = it }
         if (settings.reportSensors && ha?.status?.value == Status.CONNECTED) send(fresh)
     }

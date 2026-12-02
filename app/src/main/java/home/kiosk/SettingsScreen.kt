@@ -52,6 +52,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -369,6 +371,31 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                     "Adds a ${Build.MODEL} device in Home Assistant with battery, charger, screen, volume, Wi-Fi signal, light level, current view, app memory and start time, plus camera motion when that's on. Home Assistant can also wake the screen or turn it off, start the screensaver, set brightness and volume, open a view or an app and reload. Works with any account.",
                     color = TextDim, fontSize = 13.sp,
                 )
+                if (settings.reportSensors) {
+                    Text("Sensors to report", color = Color.White, fontSize = 15.sp)
+                    REPORTABLE_SENSORS.chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth()) {
+                            pair.forEach { (id, name) ->
+                                val allowed = settings.allowsSensor(id)
+                                Row(
+                                    Modifier.weight(1f).clickable {
+                                        val ids = settings.reportedSensors.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                        settings.reportedSensors = REPORTABLE_SENSORS.map { it.first }
+                                            .filter { if (it == id) !allowed else it in ids }.joinToString(",")
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(allowed, null, colors = CheckboxDefaults.colors(checkedColor = Amber, checkmarkColor = CardBg, uncheckedColor = TextDim))
+                                    Column(Modifier.padding(start = 8.dp)) {
+                                        Text(name, color = Color.White, fontSize = 14.sp)
+                                        Text(id, color = TextDim, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
             }
 
             if (page == PAGE_VOICE) Group("") {
