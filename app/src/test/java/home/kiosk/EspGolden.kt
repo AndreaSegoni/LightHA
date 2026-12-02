@@ -54,5 +54,35 @@ object EspGolden {
     /** VoiceAssistantAnnounceFinished(success=True), id 120: also sent after a voice reply. */
     const val TABLET_REPLY_FINISHED = "0002780801"
 
+    // Step 2: encryption. Generated with aioesphomeapi 46.30.0 + noiseprotocol 0.3.1, and the same server logic was
+    // checked end to end against the real aioesphomeapi client (plaintext, zero-key provisioning, refusals, key clear).
+
+    /** DeviceInfoResponse as TABLET_DEVICE_INFO plus api_encryption_supported (19) and api_encryption_provisionable (26). */
+    const val TABLET_DEVICE_INFO_NOISE = "00700a120e6c6967687468612d6131623263331a1130323a34433a34383a41313a42323a43332209323032362e31322e3032064b46545257494210546865446576526f2e4c6967687448414a05302e392e306206416d617a6f6e6a0e4c696768744841204b4654525749880105980101d00101"
+    /** Noise_NNpsk0_25519_ChaChaPoly_SHA256 handshake with fixed keys. PSK = bytes 0..31; prologue "NoiseAPIInit\0\0". */
+    const val NOISE_PSK = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    const val NOISE_SERVER_EPH_PRIV = "2222222222222222222222222222222222222222222222222222222222222222"
+    /** What HA sends first: the empty client hello frame (010000), then the handshake frame (0x00 + e + 16-byte tag). */
+    const val NOISE_CLIENT_FIRST = "010000010031007b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13d1bc1a38b6793685dc7e2ffdf8ea0933"
+    /** ServerHello: 0x01 (chosen protocol) + name + 0 + MAC as lowercase hex without colons + 0. */
+    const val NOISE_SERVER_HELLO = "01001d016c6967687468612d6131623263330030323463343861316232633300"
+    /** Handshake reply: 0x00 + server ephemeral public key + 16-byte tag (empty payload). */
+    const val NOISE_SERVER_HANDSHAKE = "010031000faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f207336b95933b321b1ae86673f689f5c9f"
+    /** HA's first encrypted frame: HelloRequest(client_info="aioesphomeapi", api 1.14); inner = type(2) + len(2) + protobuf. */
+    const val NOISE_CLIENT_HELLO_REQ = "010027082c88c7475ad43657f2e9f5281bca71709e47738a9b319476ee6ed9e5cf9144c2d7b8a684d8b3"
+    /** The tablet's encrypted HelloResponse(1.14, server_info "LightHA 0.9.0", name "lightha-a1b2c3"), i.e. espHello(id)'s payload, as the first frame it sends. */
+    const val NOISE_SERVER_HELLO_RESP = "010037d9483bd78f149b1ceb2e5bae0daebe643a3c7e6ccfcef12abed7d22ae328182197f0db02baaeac696653dbdc895e123c9846aa22d3cafe"
+    /** Wrong key: HA shows "Invalid encryption key". */
+    const val NOISE_REJECT_MAC = "0100160148616e647368616b65204d4143206661696c757265"
+    /** Plaintext attempt while a key is set: HA shows "requires encryption" and asks for / repairs the key. */
+    const val PLAIN_REJECT = "0100130142616420696e64696361746f722062797465"
+    /** NoiseEncryptionSetKeyRequest (124) payload: key = base64 TEXT of the 32-byte key (here base64 of NOISE_PSK). */
+    const val HA_SET_KEY_PAYLOAD = "0a2c41414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868383d"
+    /** NoiseEncryptionSetKeyResponse (125) payloads. */
+    const val TABLET_SET_KEY_OK_PAYLOAD = "0801"
+    const val TABLET_SET_KEY_FAIL_PAYLOAD = ""
+    /** DisconnectRequest (5), sent to every connection ~100 ms after the key changes, like ESPHome firmware. */
+    const val TABLET_DISCONNECT_REQ = "000005"
+
     fun bytes(hex: String): ByteArray = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 }
