@@ -218,7 +218,7 @@ class EspServerTest {
     @Test fun aKeyThatIsNotBase64Of32BytesIsRefused() {
         val c = NoiseClient(connect(), ByteArray(32))
         c.handshake()
-        c.send(EspFrames.encode(EspMsg.NOISE_SET_KEY, "not a key".toByteArray()))
+        c.send(EspFrames.encode(EspMsg.NOISE_SET_KEY, ProtoWriter().message(1, "not a key".toByteArray()).toByteArray()))
         assertEquals(0, c.receive().second.size) // success = false
         assertNull(stored)
     }
