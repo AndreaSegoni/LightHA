@@ -31,6 +31,24 @@ class MobileAppTest {
         assertEquals(null, MobileApp.deviceIdFor(list, "zzz"))
     }
 
+    @Test fun everySensorIsAllowedByDefault() {
+        val default = REPORTABLE_SENSORS.joinToString(",") { it.first }
+        assertEquals(14, REPORTABLE_SENSORS.size)
+        REPORTABLE_SENSORS.forEach { assertTrue(it.first, sensorListed(default, it.first)) }
+        assertTrue(sensorListed("battery_level, charger", "charger"))
+    }
+
+    @Test fun removedOrUnknownSensorsAreNotAllowed() {
+        assertFalse(sensorListed("battery_level,charger", "light"))
+        assertFalse(sensorListed("battery_level", "battery"))
+        assertFalse(sensorListed("", "charger"))
+    }
+
+    @Test fun batterySensorsMatchTheReportableList() {
+        val ids = REPORTABLE_SENSORS.map { it.first }
+        Battery(80, true, 30).sensors().forEach { assertTrue(it.id, it.id in ids) }
+    }
+
     @Test fun registersWithTheSameIdEveryTime() {
         assertEquals("a1b2", MobileApp.registrationId("a1b2", ""))
         assertEquals("a1b2", MobileApp.registrationId("a1b2", "saved"))

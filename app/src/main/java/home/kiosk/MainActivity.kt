@@ -401,7 +401,7 @@ class MainActivity : ComponentActivity() {
     private val sensors = mutableMapOf<String, Sensor>()
 
     private fun report(vararg changed: Sensor) {
-        val fresh = changed.filter { sensors[it.id] != it }
+        val fresh = changed.filter { settings.allowsSensor(it.id) && sensors[it.id] != it }
         fresh.forEach { sensors[it.id] = it }
         if (settings.reportSensors && ha?.status?.value == Status.CONNECTED) send(fresh)
     }
