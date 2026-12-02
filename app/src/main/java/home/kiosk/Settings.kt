@@ -1,6 +1,7 @@
 package home.kiosk
 
 import android.content.SharedPreferences
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import kotlin.properties.ReadWriteProperty
@@ -112,6 +113,14 @@ class Settings(private val prefs: SharedPreferences) {
     var assistantShowIdle by bool("assistant_show_idle", false)
     /** Where the character lives: 0 = in a corner with its own speech bubble, 1 = in the bottom bubble instead of the colour bar. */
     var assistantPlacement by int("assistant_placement", 0)
+    private val looks = HashMap<String, MutableState<Int>>()
+    private fun lookState(key: String, def: Int) = looks.getOrPut(key) { mutableStateOf(prefs.getInt(key, def)) }
+    /** One of the character's customize options (see [assistantOptions]) by pref key; [def] is today's look. */
+    fun look(key: String, def: Int) = lookState(key, def).value
+    fun setLook(key: String, value: Int) {
+        lookState(key, value).value = value
+        prefs.edit().putInt(key, value).apply()
+    }
     /** Intercom: call other tablets from the header button. Only listens for their beacons. */
     var intercomCall by bool("intercom_call", false)
     /** Intercom: take calls. Opens the call port and announces this tablet on the LAN. Separate from [intercomCall]. */

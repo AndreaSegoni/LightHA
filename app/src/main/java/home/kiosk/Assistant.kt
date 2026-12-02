@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -118,9 +119,113 @@ private val Metal = Color(0xFF4A4F5A)
 private val MetalLight = Color(0xFF8C919B)
 private val Screen = Color(0xFF0B0C0F)
 private val Ink = Color(0xFF14110C)
-private val HeadBrush = Brush.verticalGradient(listOf(Color(0xFF3A3E48), Color(0xFF23262D)), startY = 36f, endY = 106f)
-private val BodyBrush = Brush.verticalGradient(listOf(Color(0xFF3A3E48), Color(0xFF23262D)), startY = 104f, endY = 132f)
-private val DroneBrush = Brush.verticalGradient(listOf(Color(0xFFE9EBEF), Color(0xFFAEB3BD)), startY = 30f, endY = 86f)
+
+/** A palette colour as the light and dark ends of the gradient the characters' bodies are painted with (ARGB ints, so JVM tests need no Compose). */
+class Swatch(val name: String, val light: Int, val dark: Int)
+
+/** Graphite is the Robot's body and Silver the Drone's, exactly as they were drawn before colours could be picked. */
+val ASSISTANT_SWATCHES = arrayOf(
+    Swatch("Graphite", 0xFF3A3E48.toInt(), 0xFF23262D.toInt()),
+    Swatch("Silver", 0xFFE9EBEF.toInt(), 0xFFAEB3BD.toInt()),
+    Swatch("White", 0xFFFFFFFF.toInt(), 0xFFD5D8DE.toInt()),
+    Swatch("Red", 0xFFEF5350.toInt(), 0xFFB71C1C.toInt()),
+    Swatch("Orange", 0xFFFFA726.toInt(), 0xFFE65100.toInt()),
+    Swatch("Yellow", 0xFFFFEE58.toInt(), 0xFFF9A825.toInt()),
+    Swatch("Green", 0xFF66BB6A.toInt(), 0xFF2E7D32.toInt()),
+    Swatch("Teal", 0xFF26A69A.toInt(), 0xFF00695C.toInt()),
+    Swatch("Blue", 0xFF42A5F5.toInt(), 0xFF1565C0.toInt()),
+    Swatch("Purple", 0xFFAB47BC.toInt(), 0xFF6A1B9A.toInt()),
+    Swatch("Pink", 0xFFF06292.toInt(), 0xFFAD1457.toInt()),
+)
+
+/**
+ * How a character is customised: one int per option, always in range after [assistantPick] / [assistantSwatchIndex],
+ * so a stored value from a future or broken version falls back to the default. The default is today's look. For the
+ * Orb [accent] is its core colour. [body] -1 = the character's own colour; [accent] -1 = follow the app theme.
+ */
+data class AssistantLook(
+    val body: Int = -1, val accent: Int = -1,
+    /** Robot: 0 single, 1 twin, 2 none. */
+    val antenna: Int = 0,
+    /** Robot and Drone: 0 as before, 1 visor, 2 pixel. */
+    val eyes: Int = 0,
+    /** Robot: 0 dark, 1 glow. */
+    val screen: Int = 0,
+    /** Drone: 0 two, 1 four, 2 none. */
+    val rotors: Int = 0,
+    /** Orb: 0 as before, 1 sparkles, 2 none. */
+    val rings: Int = 0,
+    /** Orb: 0 soft, 1 normal, 2 strong. */
+    val glow: Int = 1,
+)
+
+/** One setting in Settings' Customize section; no [choices] means a colour picker, with a Theme chip when [theme]. */
+class LookOpt(val id: String, val label: String, val def: Int, val choices: List<Pair<Int, String>> = emptyList(), val theme: Boolean = false)
+
+private val EyeChoices = listOf(0 to "Round", 1 to "Visor", 2 to "Pixel")
+private val RobotOptions = listOf(
+    LookOpt("body", "Body color", -1),
+    LookOpt("accent", "Accent", -1, theme = true),
+    LookOpt("antenna", "Antenna", 0, listOf(0 to "Single", 1 to "Twin", 2 to "None")),
+    LookOpt("eyes", "Eyes", 0, EyeChoices),
+    LookOpt("screen", "Face screen", 0, listOf(0 to "Dark", 1 to "Glow")),
+)
+private val DroneOptions = listOf(
+    LookOpt("body", "Shell color", -1),
+    LookOpt("accent", "Accent", -1, theme = true),
+    LookOpt("rotors", "Rotors", 0, listOf(0 to "Two", 1 to "Four", 2 to "None")),
+    LookOpt("eyes", "Eyes", 0, listOf(0 to "As before", 1 to "Visor", 2 to "Pixel")),
+)
+private val OrbOptions = listOf(
+    LookOpt("accent", "Core color", -1, theme = true),
+    LookOpt("rings", "Rings", 0, listOf(0 to "As before", 1 to "Sparkles", 2 to "None")),
+    LookOpt("glow", "Glow", 1, listOf(0 to "Soft", 1 to "Normal", 2 to "Strong")),
+)
+
+fun assistantOptions(style: Int) = when (style) { ASSISTANT_DRONE -> DroneOptions; ASSISTANT_ORB -> OrbOptions; else -> RobotOptions }
+
+/** The preference key of [id] for [style]; every character keeps its own, so switching style keeps each one's look. */
+fun assistantKey(style: Int, id: String) =
+    "assistant_${when (style) { ASSISTANT_DRONE -> "drone"; ASSISTANT_ORB -> "orb"; else -> "robot" }}_${if (style == ASSISTANT_ORB && id == "accent") "core" else id}"
+
+/** [style]'s look from stored values; [get] reads a pref key with its default (the Orb's core is stored as `accent`). */
+fun lookFor(style: Int, get: (String, Int) -> Int): AssistantLook {
+    var l = AssistantLook()
+    for (o in assistantOptions(style)) {
+        val v = get(assistantKey(style, o.id), o.def)
+        l = when (o.id) {
+            "body" -> l.copy(body = v); "accent" -> l.copy(accent = v); "antenna" -> l.copy(antenna = v); "eyes" -> l.copy(eyes = v)
+            "screen" -> l.copy(screen = v); "rotors" -> l.copy(rotors = v); "rings" -> l.copy(rings = v); else -> l.copy(glow = v)
+        }
+    }
+    return l
+}
+
+/** [v] if it is one of [n] options, else [def]. */
+fun assistantPick(v: Int, n: Int, def: Int = 0) = if (v in 0 until n) v else def
+
+fun assistantSwatchIndex(v: Int, def: Int) = if (v in ASSISTANT_SWATCHES.indices) v else def
+
+/** The palette index of the body: Silver for the Drone, Graphite otherwise, unless picked. */
+fun assistantBodyIndex(look: AssistantLook, style: Int) = assistantSwatchIndex(look.body, if (style == ASSISTANT_DRONE) 1 else 0)
+
+/** The light and dark ends of the body gradient. */
+fun bodyColors(look: AssistantLook, style: Int) = ASSISTANT_SWATCHES[assistantBodyIndex(look, style)]
+
+/** The picked accent, or null to follow the app theme. Graphite is too dark to light a face, so it isn't offered and counts as Theme. */
+fun accentSwatch(look: AssistantLook) = if (look.accent in 1 until ASSISTANT_SWATCHES.size) ASSISTANT_SWATCHES[look.accent] else null
+
+/** What the Orb's halo alpha is multiplied by. */
+fun glowScale(look: AssistantLook) = when (assistantPick(look.glow, 3, 1)) { 0 -> 0.6f; 2 -> 1.4f; else -> 1f }
+
+/** The body gradients of a look, made once per look instead of every frame. They are painted in the drawing's own 120x140 space. */
+private class LookBrushes(look: AssistantLook, style: Int) {
+    private val s = bodyColors(look, style)
+    private val ends = listOf(Color(s.light), Color(s.dark))
+    val head = Brush.verticalGradient(ends, startY = 36f, endY = 106f)
+    val body = Brush.verticalGradient(ends, startY = 104f, endY = 132f)
+    val shell = Brush.verticalGradient(ends, startY = 30f, endY = 86f)
+}
 
 private fun DrawScope.rr(c: Color, x: Float, y: Float, w: Float, h: Float, r: Float, alpha: Float = 1f) =
     drawRoundRect(c, Offset(x, y), Size(w, h), CornerRadius(r), alpha = alpha)
@@ -134,11 +239,35 @@ private fun DrawScope.oval(c: Color, cx: Float, cy: Float, rx: Float, ry: Float,
 private fun DrawScope.line(c: Color, x1: Float, y1: Float, x2: Float, y2: Float, w: Float) =
     drawLine(c, Offset(x1, y1), Offset(x2, y2), w, StrokeCap.Round)
 
+/** An antenna lamp: a glow and a bulb, [k] times the size of the Robot's single one. */
+private fun DrawScope.lamp(c: Color, x: Float, y: Float, la: Float, k: Float) {
+    drawCircle(c, (8f + 6f * la) * k, Offset(x, y), alpha = 0.35f * la)
+    drawCircle(c, 6f * k, Offset(x, y), alpha = la)
+}
+
+/** A square-cornered eye of 2x2 blocks, or one solid block when it's too thin (blinking) to split. */
+private fun DrawScope.pixelEye(c: Color, x: Float, w: Float, cy: Float, h: Float) {
+    val y = cy - h / 2
+    if (h < 6f) { rr(c, x, y, w, h, 0f); return }
+    val g = 1.5f; val cw = (w - g) / 2; val ch = (h - g) / 2
+    rr(c, x, y, cw, ch, 0f); rr(c, x + cw + g, y, cw, ch, 0f)
+    rr(c, x, y + ch + g, cw, ch, 0f); rr(c, x + cw + g, y + ch + g, cw, ch, 0f)
+}
+
+/** The two eyes of width [w] at [left] and [right], centred on [cy]: round as before, one wide visor bar, or pixel blocks. */
+private fun DrawScope.eyes(c: Color, kind: Int, left: Float, right: Float, w: Float, cy: Float, h: Float, rad: Float) {
+    when (assistantPick(kind, 3)) {
+        1 -> { val bh = max(2f, h * 0.6f); rr(c, left, cy - bh / 2, right + w - left, bh, rad) }
+        2 -> { pixelEye(c, left, w, cy, h); pixelEye(c, right, w, cy, h) }
+        else -> { rr(c, left, cy - h / 2, w, h, rad); rr(c, right, cy - h / 2, w, h, rad) }
+    }
+}
+
 /** Robot: rounded head with a visor, LED eyes, an antenna lamp and an LED-bar mouth. Drawn in a 120x140 box. */
-private fun DrawScope.robot(t: Float, m: AssistantMode, lv: Float, blink: Float, c: Color) {
+private fun DrawScope.robot(t: Float, m: AssistantMode, lv: Float, blink: Float, c: Color, look: AssistantLook, br: LookBrushes) {
     val err = m == AssistantMode.ERROR
     oval(Color.Black, 60f, 136f, 34f, 4f, 0.35f)
-    rrb(BodyBrush, 38f, 104f, 44f, 28f, 12f)
+    rrb(br.body, 38f, 104f, 44f, 28f, 12f)
     drawRoundRect(Metal, Offset(38f, 104f), Size(44f, 28f), CornerRadius(12f), style = Stroke(1.5f))
     var la = 1f
     when (m) {
@@ -152,14 +281,21 @@ private fun DrawScope.robot(t: Float, m: AssistantMode, lv: Float, blink: Float,
     val bob = when (m) { AssistantMode.IDLE -> sin(t * 1.6f) * 1.5f; AssistantMode.SPEAKING -> sin(t * 9f) * 1.2f * lv; else -> 0f }
     val tilt = when (m) { AssistantMode.THINKING -> sin(t * 1.4f) * 7f; AssistantMode.ERROR -> sin(t * 30f) * 2.5f; AssistantMode.LISTENING -> lv * 3f; else -> 0f }
     translate(0f, bob) { rotate(tilt, Offset(60f, 100f)) {
-        line(Color(0xFF6A707C), 60f, 36f, 60f, 18f, 3f)
-        drawCircle(c, 8f + 6f * la, Offset(60f, 14f), alpha = 0.35f * la)
-        drawCircle(c, 6f, Offset(60f, 14f), alpha = la)
+        val ant = assistantPick(look.antenna, 3)
+        if (ant == 0) {
+            line(Color(0xFF6A707C), 60f, 36f, 60f, 18f, 3f)
+            lamp(c, 60f, 14f, la, 1f)
+        } else if (ant == 1) for (i in 0..1) {
+            val x = 46f + 28f * i
+            line(Color(0xFF6A707C), x, 36f, x, 22f, 3f)
+            lamp(c, x, 19f, la, 0.75f)
+        }
         rr(Metal, 14f, 56f, 8f, 22f, 4f)
         rr(Metal, 98f, 56f, 8f, 22f, 4f)
-        rrb(HeadBrush, 20f, 36f, 80f, 70f, 26f)
+        rrb(br.head, 20f, 36f, 80f, 70f, 26f)
         drawRoundRect(Metal, Offset(20f, 36f), Size(80f, 70f), CornerRadius(26f), style = Stroke(1.5f))
         rr(Screen, 28f, 46f, 64f, 34f, 14f)
+        if (assistantPick(look.screen, 2) == 1) rr(c, 28f, 46f, 64f, 34f, 14f, 0.14f)
         if (err) {
             line(c, 38f, 54f, 54f, 72f, 4f); line(c, 54f, 54f, 38f, 72f, 4f)
             line(c, 66f, 54f, 82f, 72f, 4f); line(c, 82f, 54f, 66f, 72f, 4f)
@@ -170,8 +306,7 @@ private fun DrawScope.robot(t: Float, m: AssistantMode, lv: Float, blink: Float,
             if (m == AssistantMode.THINKING) h = 10f
             val eh = max(2f, h * sq)
             val ox = if (m == AssistantMode.THINKING) sin(t * 2f) * 6f else 0f
-            rr(c, 38f + ox, 63f - eh / 2, 16f, eh, 6f)
-            rr(c, 66f + ox, 63f - eh / 2, 16f, eh, 6f)
+            eyes(c, look.eyes, 38f + ox, 66f + ox, 16f, 63f, eh, 6f)
         }
         rr(Screen, 34f, 86f, 52f, 12f, 6f)
         for (i in 0 until 7) {
@@ -188,7 +323,7 @@ private fun DrawScope.robot(t: Float, m: AssistantMode, lv: Float, blink: Float,
 }
 
 /** Orb: a glowing blob with a wobbling outline, simple face, ripples while listening/speaking and orbiting dots while thinking. */
-private fun DrawScope.orb(t: Float, m: AssistantMode, lv: Float, blink: Float, c: Color) {
+private fun DrawScope.orb(t: Float, m: AssistantMode, lv: Float, blink: Float, c: Color, look: AssistantLook) {
     var r = 34f; var a = 0.03f; var spd = 1.2f; var cy = 80f
     when (m) {
         AssistantMode.IDLE -> { r = 33f + sin(t * 1.8f) * 1.5f; a = 0.025f }
@@ -199,8 +334,9 @@ private fun DrawScope.orb(t: Float, m: AssistantMode, lv: Float, blink: Float, c
     }
     val live = m == AssistantMode.SPEAKING || m == AssistantMode.LISTENING
     val haloR = 52f + if (live) lv * 14f else sin(t * 1.8f) * 3f
-    drawCircle(Brush.radialGradient(listOf(c.copy(alpha = 0.5f), c.copy(alpha = 0f)), Offset(60f, cy), haloR), haloR, Offset(60f, cy))
-    if (live) for (ph in floatArrayOf(0f, 0.5f)) {
+    val rg = assistantPick(look.rings, 3)
+    drawCircle(Brush.radialGradient(listOf(c.copy(alpha = (0.5f * glowScale(look)).coerceAtMost(1f)), c.copy(alpha = 0f)), Offset(60f, cy), haloR), haloR, Offset(60f, cy))
+    if (live && rg == 0) for (ph in floatArrayOf(0f, 0.5f)) {
         val k = (t * (if (m == AssistantMode.SPEAKING) 1.2f else 0.9f) + ph) % 1f
         drawCircle(c, r + k * 24f, Offset(60f, cy), alpha = ((1 - k) * (0.25f + 0.6f * lv)).coerceIn(0f, 1f), style = Stroke(2f))
     }
@@ -223,13 +359,13 @@ private fun DrawScope.orb(t: Float, m: AssistantMode, lv: Float, blink: Float, c
     if (m == AssistantMode.THINKING) eh = 4f
     if (m == AssistantMode.LISTENING) eh = 7f + lv * 2f
     if (err) eh = 2.5f
-    val look = if (m == AssistantMode.THINKING) sin(t * 2f) * 5f else 0f
+    val gaze = if (m == AssistantMode.THINKING) sin(t * 2f) * 5f else 0f
     val ey = cy - 4f - (if (m == AssistantMode.THINKING) 4f else 0f) + (if (err) 4f else 0f)
     val rx = if (err) 7f else 5f
     val ry = max(1.5f, eh)
-    translate(look * 0.4f, 0f) {
-        oval(Ink, 48f + look, ey, rx, ry)
-        oval(Ink, 72f + look, ey, rx, ry)
+    translate(gaze * 0.4f, 0f) {
+        oval(Ink, 48f + gaze, ey, rx, ry)
+        oval(Ink, 72f + gaze, ey, rx, ry)
         val my = cy + 13f
         val mouth = Path()
         val open = m == AssistantMode.SPEAKING || m == AssistantMode.LISTENING
@@ -247,14 +383,15 @@ private fun DrawScope.orb(t: Float, m: AssistantMode, lv: Float, blink: Float, c
         if (open) drawPath(mouth, Ink)
         drawPath(mouth, Ink, style = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
-    if (m == AssistantMode.THINKING) for (i in 0 until 3) {
-        val th = t * 3f + i * 2.094f
-        drawCircle(c, 3.5f, Offset(60f + cos(th) * 46f, cy - 6f + sin(th) * 22f))
+    val think = m == AssistantMode.THINKING
+    if (think && rg == 0 || rg == 1 && !err) for (i in 0 until 3) {
+        val th = t * (if (think) 3f else 1.2f) + i * 2.094f
+        drawCircle(c, 3.5f, Offset(60f + cos(th) * 46f, cy - 6f + sin(th) * 22f), alpha = if (think) 1f else 0.6f)
     }
 }
 
 /** Drone: a hovering body with a screen face (eyes, waveform, spinner or '!'), a shadow and blurred rotors. */
-private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float, c: Color) {
+private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float, c: Color, look: AssistantLook, br: LookBrushes) {
     val hov = when (m) {
         AssistantMode.IDLE -> sin(t * 1.5f) * 4f
         AssistantMode.ERROR -> sin(t * 25f) * 1.5f
@@ -265,19 +402,29 @@ private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float,
     translate(0f, hov) { rotate(roll, Offset(60f, 60f)) {
         val bl = abs(sin(t * 60f))
         val rs = if (m == AssistantMode.ERROR) 0.3f else 1f
-        oval(c, 14f, 50f, (6f + 10f * bl) * rs, 3f, 0.45f)
-        oval(c, 106f, 50f, (6f + 10f * (1 - bl)) * rs, 3f, 0.45f)
-        rr(MetalLight, 14f, 50f, 20f, 6f, 3f)
-        rr(MetalLight, 86f, 50f, 20f, 6f, 3f)
-        rr(Color(0xFF6A707C), 11f, 44f, 6f, 8f, 2f)
-        rr(Color(0xFF6A707C), 103f, 44f, 6f, 8f, 2f)
-        rrb(DroneBrush, 26f, 30f, 68f, 56f, 22f)
+        val rot = assistantPick(look.rotors, 3)
+        if (rot == 2) oval(c, 60f, 96f, 30f, 5f, 0.2f + 0.2f * lv) else {
+            oval(c, 14f, 50f, (6f + 10f * bl) * rs, 3f, 0.45f)
+            oval(c, 106f, 50f, (6f + 10f * (1 - bl)) * rs, 3f, 0.45f)
+            rr(MetalLight, 14f, 50f, 20f, 6f, 3f)
+            rr(MetalLight, 86f, 50f, 20f, 6f, 3f)
+            rr(Color(0xFF6A707C), 11f, 44f, 6f, 8f, 2f)
+            rr(Color(0xFF6A707C), 103f, 44f, 6f, 8f, 2f)
+            if (rot == 1) {
+                oval(c, 14f, 64f, (6f + 10f * (1 - bl)) * rs, 3f, 0.45f)
+                oval(c, 106f, 64f, (6f + 10f * bl) * rs, 3f, 0.45f)
+                rr(MetalLight, 14f, 64f, 20f, 6f, 3f)
+                rr(MetalLight, 86f, 64f, 20f, 6f, 3f)
+                rr(Color(0xFF6A707C), 11f, 58f, 6f, 8f, 2f)
+                rr(Color(0xFF6A707C), 103f, 58f, 6f, 8f, 2f)
+            }
+        }
+        rrb(br.shell, 26f, 30f, 68f, 56f, 22f)
         rr(Screen, 32f, 37f, 56f, 38f, 13f)
         when (m) {
             AssistantMode.IDLE -> {
                 val h = max(2f, 14f * blink); val dx = sin(t * 0.7f) * 3f
-                rr(c, 42f + dx, 54f - h / 2, 12f, h, 5f)
-                rr(c, 66f + dx, 54f - h / 2, 12f, h, 5f)
+                eyes(c, look.eyes, 42f + dx, 66f + dx, 12f, 54f, h, 5f)
             }
             AssistantMode.LISTENING, AssistantMode.SPEAKING -> {
                 val wave = Path()
@@ -311,9 +458,10 @@ private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float,
  * composed; with nothing going on ([AssistantMode.IDLE]) it ticks at about 10 fps to spare old tablets' batteries.
  */
 @Composable
-fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: Int, modifier: Modifier = Modifier) {
+fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: Int, modifier: Modifier = Modifier, look: AssistantLook = AssistantLook()) {
     val modeNow by rememberUpdatedState(mode)
     val micNow by rememberUpdatedState(mic)
+    val brushes = remember(look, style) { LookBrushes(look, style) }
     var clock by remember { mutableFloatStateOf(0f) }
     var level by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
@@ -327,17 +475,31 @@ fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: In
             }
         }
     }
-    val accent = if (mode == AssistantMode.ERROR) ErrorRed else Amber
+    val accent = if (mode == AssistantMode.ERROR) ErrorRed else accentSwatch(look)?.let { Color(it.light) } ?: Amber
     Canvas(modifier.size(assistantWidthDp(heightDp).dp, heightDp.dp)) {
         val k = size.height / 140f
         val t = clock; val lv = level; val blink = assistantBlink(t)
         scale(k, k, Offset.Zero) {
             when (style) {
-                ASSISTANT_DRONE -> drone(t, mode, lv, blink, accent)
-                ASSISTANT_ORB -> orb(t, mode, lv, blink, accent)
-                else -> robot(t, mode, lv, blink, accent)
+                ASSISTANT_DRONE -> drone(t, mode, lv, blink, accent, look, brushes)
+                ASSISTANT_ORB -> orb(t, mode, lv, blink, accent, look)
+                else -> robot(t, mode, lv, blink, accent, look, brushes)
             }
         }
+    }
+}
+
+private val PreviewModes = arrayOf(AssistantMode.IDLE, AssistantMode.LISTENING, AssistantMode.THINKING, AssistantMode.SPEAKING)
+private val PreviewNames = arrayOf("Idle", "Listening", "Thinking", "Speaking")
+
+/** [AssistantCharacter] for Settings: walks through idle, listening, thinking and speaking every two seconds, naming the state. */
+@Composable
+fun AssistantPreview(style: Int, look: AssistantLook) {
+    var step by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(2000); step = (step + 1) % PreviewModes.size } }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AssistantCharacter(style, PreviewModes[step], 0.6f, 96, look = look)
+        Text(PreviewNames[step], color = TextDim, fontSize = 12.sp)
     }
 }
 
@@ -349,7 +511,7 @@ fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: In
 @Composable
 fun AssistantOverlay(
     s: VoiceState?, level: Float, style: Int, corner: Int, size: Int, showIdle: Boolean, hideIdle: Boolean,
-    canTalk: Boolean, onTalk: () -> Unit, onStop: () -> Unit,
+    canTalk: Boolean, onTalk: () -> Unit, onStop: () -> Unit, look: AssistantLook = AssistantLook(),
 ) {
     val visible = s != null || (showIdle && !hideIdle)
     val pop by animateFloatAsState(if (visible) 1f else 0f, tween(200), label = "assistantPop")
@@ -385,7 +547,7 @@ fun AssistantOverlay(
                     Modifier.clickable(remember { MutableInteractionSource() }, null) {
                         if (s != null) onStop() else if (visible && canTalk) onTalk()
                     },
-                ) { AssistantCharacter(style, assistantMode(s), level, h) }
+                ) { AssistantCharacter(style, assistantMode(s), level, h, look = look) }
             }
             if (right) { say(); face() } else { face(); say() }
         }
@@ -394,9 +556,9 @@ fun AssistantOverlay(
 
 /** The character centred at the foot of [VoiceOverlay], in place of its colour bar. */
 @Composable
-fun AssistantFoot(style: Int, s: VoiceState, level: Float, size: Int) {
+fun AssistantFoot(style: Int, s: VoiceState, level: Float, size: Int, look: AssistantLook = AssistantLook()) {
     Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
-        AssistantCharacter(style, assistantMode(s), level, assistantFootHeightDp(size))
+        AssistantCharacter(style, assistantMode(s), level, assistantFootHeightDp(size), look = look)
     }
 }
 
