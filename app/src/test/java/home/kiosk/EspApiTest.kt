@@ -176,6 +176,57 @@ class EspApiTest {
         assertNull(espEventToWs(event(EspGolden.HA_EVENT_STT_VAD_END)))
     }
 
+    @Test fun step3MessagesMatchTheLibraryByteForByte() {
+        same(EspGolden.TABLET_DEVICE_INFO_STEP3, espDeviceInfo(id, espVoiceFlags(false)))
+        same(EspGolden.TABLET_DEVICE_INFO_STEP3_VERIFY, espDeviceInfo(id, espVoiceFlags(true)))
+        same(EspGolden.TABLET_CAPABILITIES_STEP3, espCapabilities(espVoiceFlags(false)))
+        same(EspGolden.TABLET_CAPABILITIES_STEP3_VERIFY, espCapabilities(espVoiceFlags(true)))
+        assertEquals(61L, espVoiceFlags(false))
+        assertEquals(189L, espVoiceFlags(true))
+        same(EspGolden.TABLET_START_VERIFY, espVoiceStart("Okay Nabu", EspWakeVerify("okay_nabu", ByteArray(48000), 0.97f, 0.5f)))
+        same(EspGolden.TABLET_REPLY_FINISHED, espAnnounceFinished(true))
+        same(EspGolden.TABLET_ANNOUNCE_FAILED, espAnnounceFinished(false))
+    }
+
+    @Test fun announceRequestsDecodeWithAbsoluteAndRelativeUrls() {
+        val (type, payload) = frame(EspGolden.HA_ANNOUNCE)
+        assertEquals(EspMsg.ANNOUNCE_REQUEST, type)
+        val a = decodeEspAnnounce(payload)
+        assertEquals(EspAnnounce("http://192.168.1.10:8123/api/tts_proxy/abc.mp3", "Dinner is ready",
+            "http://192.168.1.10:8123/api/assist_satellite/static/announce.mp3", false), a)
+        val base = "https://ha.example.com"
+        assertEquals("https://ha.example.com/api/tts_proxy/abc.mp3", espReplyUrl(a.mediaId, base))
+        assertEquals("https://ha.example.com/api/assist_satellite/static/announce.mp3", espReplyUrl(a.preannounce, base))
+        val q = decodeEspAnnounce(frame(EspGolden.HA_START_CONVERSATION).second)
+        assertEquals(EspAnnounce("/api/tts_proxy/q.mp3", "Garage is open. Close it?", "", true), q)
+        assertEquals("https://ha.example.com/api/tts_proxy/q.mp3", espReplyUrl(q.mediaId, base))
+    }
+
+    @Test fun timerEventsDecode() {
+        fun timer(hex: String) = frame(hex).also { assertEquals(EspMsg.TIMER_EVENT, it.first) }.let { decodeEspTimerEvent(it.second) }
+        assertEquals(EspTimerEvent(EspTimer.STARTED, "t1", "pizza", 600, 600, true), timer(EspGolden.HA_TIMER_STARTED))
+        assertEquals(EspTimerEvent(EspTimer.UPDATED, "t1", "pizza", 600, 412, false), timer(EspGolden.HA_TIMER_PAUSED))
+        assertEquals(EspTimerEvent(EspTimer.CANCELLED, "t1", "pizza", 600, 0, false), timer(EspGolden.HA_TIMER_CANCELLED))
+        assertEquals(EspTimerEvent(EspTimer.FINISHED, "t2", "", 60, 0, false), timer(EspGolden.HA_TIMER_FINISHED))
+    }
+
+    @Test fun subscribeFlagsSayWhetherHaWantsWakeWordAudio() {
+        assertEquals(EspSubscribe(true, 9), decodeEspSubscribe(frame(EspGolden.HA_SUBSCRIBE_VOICE_VERIFY).second))
+        assertEquals(0, decodeEspSubscribe(frame(EspGolden.HA_SUBSCRIBE_VOICE).second).flags and 8)
+    }
+
+    @Test fun aRejectedWakeWordEndsTheTurnSilently() {
+        val e = event(EspGolden.HA_EVENT_WAKE_WORD_REJECTED)
+        assertEquals(EspEvent(EspEvent.WAKE_WORD_REJECTED), e)
+        val s = voiceStep(VoiceState(), espEventToWs(e)!!)
+        assertEquals(VoicePhase.ERROR, s.phase)
+        assertTrue(s.quiet)
+        assertEquals("", s.reply)
+        val timeout = voiceStep(VoiceState(), espEventToWs(EspEvent(EspEvent.ERROR, mapOf("code" to "wake-word-verification-timeout", "message" to "x")))!!)
+        assertTrue(timeout.quiet)
+        assertEquals("", timeout.reply)
+    }
+
     @Test fun continueConversationAndErrors() {
         val e = EspEvent(EspEvent.INTENT_END, mapOf("conversation_id" to "c", "continue_conversation" to "1", "speech" to "Which room?"))
         val s = voiceStep(VoiceState(), espEventToWs(e)!!)

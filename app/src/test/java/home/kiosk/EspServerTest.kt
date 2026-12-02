@@ -14,6 +14,8 @@ import org.junit.Test
 import java.io.DataInputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class EspServerTest {
     private val identity = EspIdentity("lightha-a1b2c3", "02:4C:48:A1:B2:C3", "KFTRWI", "Amazon", "LightHA KFTRWI", "0.9.0")
@@ -22,11 +24,16 @@ class EspServerTest {
     /** What the server's key store holds; tests set it to play a tablet that's already provisioned. */
     @Volatile private var stored: ByteArray? = null
     @Volatile private var keyChanges = 0
+    /** The voice flags the server offers; tests change it like the settings lambda would. */
+    @Volatile private var flags = 5L
+    private val announces = LinkedBlockingQueue<Pair<EspAnnounce, (Boolean) -> Unit>>()
+    private val timers = LinkedBlockingQueue<EspTimerEvent>()
     private val psk = EspGolden.bytes(EspGolden.NOISE_PSK)
 
     @Before fun setUp() {
         server = EspServer(0, { identity }, { EspWakeWord("okay_nabu", "Okay Nabu") },
-            noiseKey = { stored }, saveNoiseKey = { stored = it }, keyChanged = { keyChanges++ })
+            noiseKey = { stored }, saveNoiseKey = { stored = it }, keyChanged = { keyChanges++ },
+            voiceFlags = { flags }, onAnnounce = { a, reply -> announces.put(a to reply) }, onTimer = { timers.put(it) })
         server.start()
     }
 
@@ -146,6 +153,64 @@ class EspServerTest {
         assertTrue(server.ready) // a still can take runs
         assertNotNull(server.startRun(null))
         a.expect(EspGolden.TABLET_START_TAP)
+    }
+
+    @Test fun anAnnouncementIsHandedOverAndAnsweredOnItsConnection() {
+        val s = connect()
+        setup(s)
+        val other = connect()
+        setup(other)
+        s.send(EspGolden.HA_ANNOUNCE)
+        val (a, reply) = announces.poll(5, TimeUnit.SECONDS)!!
+        assertEquals("Dinner is ready", a.text)
+        assertFalse(a.startConversation)
+        reply(true)
+        s.expect(EspGolden.TABLET_REPLY_FINISHED) // on the connection it came from, not the latest subscriber's
+        s.send(EspGolden.HA_START_CONVERSATION)
+        val (q, replyQ) = announces.poll(5, TimeUnit.SECONDS)!!
+        assertTrue(q.startConversation)
+        replyQ(false)
+        s.expect(EspGolden.TABLET_ANNOUNCE_FAILED)
+        other.send(EspGolden.HA_PING) // nothing was sent to the other one
+        other.expect(EspGolden.TABLET_PONG)
+    }
+
+    @Test fun timerEventsReachTheCallback() {
+        val s = connect()
+        setup(s)
+        s.send(EspGolden.HA_TIMER_STARTED, EspGolden.HA_TIMER_FINISHED)
+        assertEquals(EspTimerEvent(EspTimer.STARTED, "t1", "pizza", 600, 600, true), timers.poll(5, TimeUnit.SECONDS))
+        assertEquals(EspTimer.FINISHED, timers.poll(5, TimeUnit.SECONDS)!!.type)
+    }
+
+    @Test fun theOfferedFlagsFollowTheSettingAtRequestTime() {
+        val s = connect()
+        s.send(EspGolden.HA_HELLO)
+        s.expect(EspGolden.TABLET_HELLO)
+        flags = espVoiceFlags(false)
+        s.send(EspGolden.HA_DEVICE_INFO, EspGolden.HA_CAPABILITIES)
+        s.expect(EspGolden.TABLET_DEVICE_INFO_STEP3, EspGolden.TABLET_CAPABILITIES_STEP3)
+        flags = espVoiceFlags(true) // toggled while connected: the next ask sees it
+        s.send(EspGolden.HA_DEVICE_INFO, EspGolden.HA_CAPABILITIES)
+        s.expect(EspGolden.TABLET_DEVICE_INFO_STEP3_VERIFY, EspGolden.TABLET_CAPABILITIES_STEP3_VERIFY)
+    }
+
+    @Test fun wakeWordAudioIsOnlySentToAConnectionThatSubscribedForIt() {
+        val verify = EspWakeVerify("okay_nabu", ByteArray(48000), 0.97f, 0.5f)
+        val a = connect()
+        a.send(EspGolden.HA_HELLO, EspGolden.HA_SUBSCRIBE_VOICE_VERIFY)
+        a.expect(EspGolden.TABLET_HELLO)
+        waitFor("ready") { server.ready }
+        val run = server.startRun("Okay Nabu", verify)!!
+        a.expect(EspGolden.TABLET_START_VERIFY)
+        assertEquals(48000, run.wakeAudio!!.size)
+        // A newer connection that subscribed the plain way gets the runs now, and so no pre-roll.
+        val b = connect()
+        setup(b)
+        val plain = server.startRun("Okay Nabu", verify)!!
+        a.expect(EspGolden.TABLET_STOP) // the first run is replaced
+        b.expect(EspGolden.TABLET_START)
+        assertNull(plain.wakeAudio)
     }
 
     /** Home Assistant's side of an encrypted connection, built from the same Noise code. */

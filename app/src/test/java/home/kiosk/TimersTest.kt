@@ -19,6 +19,31 @@ class TimersTest {
         assertEquals(emptyList<AssistTimer>(), parseTimers("""{"speech":{}}""", "me", 0))
     }
 
+    @Test fun satelliteTimersStartPauseAndCancel() {
+        val polled = parseTimers(response, "me", 1_000)
+        fun ev(type: Int, id: String = "t1", left: Int = 600, active: Boolean = true) = EspTimerEvent(type, id, "pizza", 600, left, active)
+        val started = satelliteTimerStep(polled, ev(EspTimer.STARTED), 5_000)
+        assertEquals(null, started.ring)
+        assertEquals(listOf("b", "a", "t1"), started.timers.map { it.id }) // merged by id: the polled ones are untouched
+        assertEquals(true, started.timers.last().satellite)
+        assertEquals(590, started.timers.last().secondsLeft(15_000))
+        val paused = satelliteTimerStep(started.timers, ev(EspTimer.UPDATED, left = 412, active = false), 20_000)
+        assertEquals(3, paused.timers.size) // replaced, not added again
+        assertEquals(412, paused.timers.last().secondsLeft(99_000)) // frozen
+        val cancelled = satelliteTimerStep(paused.timers, ev(EspTimer.CANCELLED), 21_000)
+        assertEquals(listOf("b", "a"), cancelled.timers.map { it.id })
+        assertEquals(null, cancelled.ring)
+    }
+
+    @Test fun aFinishedSatelliteTimerIsRemovedAndRings() {
+        val running = satelliteTimerStep(emptyList(), EspTimerEvent(EspTimer.STARTED, "t2", "", 60, 60, true), 0).timers
+        val unnamed = satelliteTimerStep(running, EspTimerEvent(EspTimer.FINISHED, "t2", "", 60, 0, false), 60_000)
+        assertEquals(emptyList<AssistTimer>(), unnamed.timers)
+        assertEquals("1 minute timer finished", unnamed.ring)
+        val named = satelliteTimerStep(emptyList(), EspTimerEvent(EspTimer.FINISHED, "t3", "pasta", 600, 0, false), 0) // missed its start: still rings
+        assertEquals("Pasta finished", named.ring)
+    }
+
     @Test fun clockFormats() {
         assertEquals("1:15", clock(75))
         assertEquals("0:05", clock(5))

@@ -39,6 +39,12 @@ class EspServer(
     private val saveNoiseKey: (ByteArray?) -> Unit = {},
     /** Called after the key changed, e.g. to re-announce over mDNS (its TXT record says whether we're encrypted). */
     private val keyChanged: () -> Unit = {},
+    /** The voice feature flags to offer HA, read on each request; see [espVoiceFlags]. */
+    private val voiceFlags: () -> Long = { 5L },
+    /** HA wants [EspAnnounce] played; call the second argument with whether it was, exactly once (HA waits for it). */
+    private val onAnnounce: (EspAnnounce, (Boolean) -> Unit) -> Unit = { _, reply -> reply(false) },
+    /** HA's timer list for this device changed. */
+    private val onTimer: (EspTimerEvent) -> Unit = {},
 ) {
     private val _status = MutableStateFlow<EspStatus>(EspStatus.Off)
     val status: StateFlow<EspStatus> = _status
@@ -114,18 +120,20 @@ class EspServer(
     /**
      * Asks HA to start a voice run, on the connection that subscribed most recently; null unless it's [ready]. A run
      * still going is cancelled first. [wakePhrase] is the wake word that started it, or null for a button press.
+     * [verify] goes along only if HA subscribed asking for wake word audio ([EspRun.wakeAudio] says if it did).
      */
-    fun startRun(wakePhrase: String?): EspRun? = synchronized(lock) {
+    fun startRun(wakePhrase: String?, verify: EspWakeVerify? = null): EspRun? = synchronized(lock) {
         val c = subscribers.lastOrNull() ?: return@synchronized null
         run?.cancel()
-        val r = EspRun(c::write)
+        val v = verify?.takeIf { c.wantsWakeAudio }
+        val r = EspRun(c::write, v?.audio)
         run = r
         runConn = c
-        if (c.write(espVoiceStart(wakePhrase))) r else { run = null; runConn = null; null }
+        if (c.write(espVoiceStart(wakePhrase, v))) r else { run = null; runConn = null; null }
     }
 
-    /** One voice run: HA's [events] and the audio we send it. */
-    inner class EspRun internal constructor(private val send: (ByteArray) -> Boolean) {
+    /** One voice run: HA's [events] and the audio we send it. [wakeAudio] is the pre-roll HA asked for, to stream before the mic. */
+    inner class EspRun internal constructor(private val send: (ByteArray) -> Boolean, val wakeAudio: ByteArray? = null) {
         /** Closed when the run is over or the connection is lost. */
         val events = Channel<EspEvent>(Channel.UNLIMITED)
         @Volatile internal var ended = false
@@ -193,6 +201,8 @@ class EspServer(
     private inner class Conn(private val socket: Socket) {
         /** What HA called itself in its hello; null until then. */
         @Volatile var clientInfo: String? = null
+        /** HA subscribed with WAKE_WORD_AUDIO (bit 8): it will verify wake words, so send it the pre-roll. */
+        @Volatile var wantsWakeAudio = false
         /** This connection is encrypted: the only kind HA may set a key over. */
         @Volatile private var secure = false
         @Volatile private var layer: FrameLayer? = null
@@ -322,14 +332,17 @@ class EspServer(
                 EspMsg.AUTH_REQUEST -> write(espAuthResponse())
                 EspMsg.DISCONNECT_REQUEST -> { write(espDisconnectOk()); return false }
                 EspMsg.PING_REQUEST -> write(espPong())
-                EspMsg.DEVICE_INFO_REQUEST -> write(espDeviceInfo(identity()))
+                EspMsg.DEVICE_INFO_REQUEST -> write(espDeviceInfo(identity(), voiceFlags()))
                 EspMsg.LIST_ENTITIES_REQUEST -> write(espListDone())
-                EspMsg.CAPABILITIES_REQUEST -> write(espCapabilities())
+                EspMsg.CAPABILITIES_REQUEST -> write(espCapabilities(voiceFlags()))
                 EspMsg.VOICE_CONFIG_REQUEST -> write(espVoiceConfig(wakeWord()))
                 EspMsg.SUBSCRIBE_VOICE -> {
-                    val on = decodeEspSubscribe(payload).subscribe
-                    synchronized(lock) { subscribers.remove(this); if (on) subscribers.add(this) }
+                    val sub = decodeEspSubscribe(payload)
+                    wantsWakeAudio = sub.subscribe && (sub.flags and 8) != 0
+                    synchronized(lock) { subscribers.remove(this); if (sub.subscribe) subscribers.add(this) }
                 }
+                EspMsg.ANNOUNCE_REQUEST -> onAnnounce(decodeEspAnnounce(payload)) { ok -> write(espAnnounceFinished(ok)) }
+                EspMsg.TIMER_EVENT -> onTimer(decodeEspTimerEvent(payload))
                 EspMsg.NOISE_SET_KEY -> setKey(payload)
                 EspMsg.VOICE_RESPONSE -> {
                     val r = decodeEspVoiceResponse(payload)

@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
         noiseKey = { espKeyFromText(settings.espNoiseKey) },
         saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
         keyChanged = ::announceEsp,
+        onTimer = { e -> lifecycleScope.launch { onEspTimer(e) } },
     )
     private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
 
@@ -159,7 +160,7 @@ class MainActivity : ComponentActivity() {
         // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
         if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
             settings.espSeed = java.util.UUID.randomUUID().toString()
-        lifecycleScope.launch { snapshotFlow { settings.espSatellite }.collect { on -> withContext(Dispatchers.IO) { if (on) { esp.start(); announceEsp() } else { mdns.unregister(); esp.stop() } } } }
+        lifecycleScope.launch { snapshotFlow { settings.espSatellite }.collect { on -> withContext(Dispatchers.IO) { if (on) { esp.start(); announceEsp() } else { mdns.unregister(); esp.stop(); activeTimers.value = activeTimers.value.filterNot { it.satellite } } } } }
         // The foreground service (notification text, background connection) follows the satellite and its setting.
         lifecycleScope.launch { esp.status.collect { satelliteConnected.value = it is EspStatus.Connected } }
         lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
@@ -281,7 +282,7 @@ class MainActivity : ComponentActivity() {
                 if (!show || !ask) return@collectLatest
                 while (true) {
                     runCatching { ha.postJson("/api/intent/handle", JSONObject().put("name", "HassTimerStatus")) }
-                        .onSuccess { activeTimers.value = parseTimers(it, dev, SystemClock.elapsedRealtime()) }
+                        .onSuccess { activeTimers.value = parseTimers(it, dev, SystemClock.elapsedRealtime()) + activeTimers.value.filter { t -> t.satellite } }
                         .onFailure { Log.w("Timers", "status failed: $it") }
                     if (activeTimers.value.isEmpty()) break
                     delay(60_000)
@@ -435,6 +436,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopTimer() { ringing?.cancel() }
+
+    /**
+     * A timer event from HA over the satellite connection: chips are updated by [satelliteTimerStep], and a finished one
+     * rings through [ringTimer], the same alert HA's "timer finished" push uses. With chips off only the ring remains.
+     */
+    private fun onEspTimer(e: EspTimerEvent) {
+        val r = satelliteTimerStep(activeTimers.value, e, SystemClock.elapsedRealtime())
+        if (settings.showTimers) activeTimers.value = r.timers
+        r.ring?.let { ringTimer(it) }
+    }
 
     private fun minuteTicks() = kotlinx.coroutines.flow.flow { while (true) { emit(Unit); delay(60_000) } }
     private var intercom: Intercom? = null

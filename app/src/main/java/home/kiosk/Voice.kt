@@ -142,8 +142,8 @@ fun voiceStep(s: VoiceState, event: JSONObject, live: Boolean = false, early: Bo
         // HA ends the run as soon as the reply audio is ready; playback (SPEAKING) finishes on our side.
         "run-end" -> if (s.phase == VoicePhase.LISTENING || s.phase == VoicePhase.THINKING) s.copy(phase = VoicePhase.DONE) else s
         "error" -> when (d.optString("code")) {
-            // Another tablet answered this wake word first: nothing to say.
-            "duplicate_wake_up_detected" -> s.copy(phase = VoicePhase.ERROR, quiet = true)
+            // Another tablet answered this wake word first, or HA's verifier says it was a false trigger: nothing to say.
+            "duplicate_wake_up_detected", "wake-word-rejected", "wake-word-verification-timeout" -> s.copy(phase = VoicePhase.ERROR, quiet = true)
             // HA sends run-end first, then this one.
             "timeout" -> s.copy(phase = VoicePhase.ERROR, reply = "Didn't hear anything.", quiet = s.followUp)
             "stt-no-text-recognized" -> s.copy(phase = VoicePhase.ERROR, reply = "Didn't catch that.", quiet = s.followUp)

@@ -119,6 +119,8 @@ object EspMsg {
     const val VOICE_RESPONSE = 91
     const val VOICE_EVENT = 92
     const val VOICE_AUDIO = 106
+    const val TIMER_EVENT = 115
+    const val ANNOUNCE_REQUEST = 119
     const val ANNOUNCE_FINISHED = 120
     const val VOICE_CONFIG_REQUEST = 121
     const val VOICE_CONFIG_RESPONSE = 122
@@ -142,6 +144,8 @@ data class EspEvent(val type: Int, val data: Map<String, String> = emptyMap()) {
         const val TTS_START = 7
         const val TTS_END = 8
         const val STT_VAD_END = 12
+        /** HA's wake word verifier says the wake word was a false trigger. */
+        const val WAKE_WORD_REJECTED = 13
         const val ACCEPTED = -1
         const val REFUSED = -2
     }
@@ -237,13 +241,20 @@ fun espListDone() = EspFrames.encode(EspMsg.LIST_ENTITIES_DONE)
 /** VOICE_ASSISTANT (1) | API_AUDIO (4): audio travels over this connection, not UDP. */
 private const val VOICE_FLAGS = 5L
 
-fun espDeviceInfo(id: EspIdentity) = EspFrames.encode(EspMsg.DEVICE_INFO_RESPONSE,
+/**
+ * What the tablet offers HA: VOICE_ASSISTANT 1 | API_AUDIO 4 | TIMERS 8 | ANNOUNCE 16 | START_CONVERSATION 32, plus
+ * WAKE_WORD_AUDIO 128 when HA may double-check the wake word. Read from settings on every request, as the last one
+ * can change while connected.
+ */
+fun espVoiceFlags(wakeVerify: Boolean) = 61L or (if (wakeVerify) 128L else 0L)
+
+fun espDeviceInfo(id: EspIdentity, flags: Long = VOICE_FLAGS) = EspFrames.encode(EspMsg.DEVICE_INFO_RESPONSE,
     ProtoWriter().string(2, id.name).string(3, id.mac).string(4, "2026.12.0").string(6, id.model)
         .string(8, "TheDevRo.LightHA").string(9, id.version).string(12, id.manufacturer).string(13, id.friendlyName)
-        .uint(17, VOICE_FLAGS).bool(19, true).bool(26, true).toByteArray()) // 19/26: encryption supported, and HA may set the key itself
+        .uint(17, flags).bool(19, true).bool(26, true).toByteArray()) // 19/26: encryption supported, and HA may set the key itself
 
-fun espCapabilities() = EspFrames.encode(EspMsg.CAPABILITIES_RESPONSE,
-    ProtoWriter().message(2, ProtoWriter().uint(1, VOICE_FLAGS).toByteArray()).toByteArray())
+fun espCapabilities(flags: Long = VOICE_FLAGS) = EspFrames.encode(EspMsg.CAPABILITIES_RESPONSE,
+    ProtoWriter().message(2, ProtoWriter().uint(1, flags).toByteArray()).toByteArray())
 
 /** The tablet's one wake word, or none (empty lists). */
 fun espVoiceConfig(wake: EspWakeWord?): ByteArray {
@@ -259,10 +270,15 @@ fun espVoiceConfig(wake: EspWakeWord?): ByteArray {
  * Asks HA to run a voice pipeline on audio we'll send. The audio_settings volume must be present: HA reads a
  * missing one as 0.0 and multiplies the mic audio by it.
  */
-fun espVoiceStart(wakePhrase: String?) = EspFrames.encode(EspMsg.VOICE_REQUEST,
+fun espVoiceStart(wakePhrase: String?, verify: EspWakeVerify? = null) = EspFrames.encode(EspMsg.VOICE_REQUEST,
     ProtoWriter().bool(1, true).uint(3, 1) // USE_VAD
         .message(4, ProtoWriter().float(3, 1f).toByteArray())
-        .also { if (wakePhrase != null) it.string(5, wakePhrase) }.toByteArray())
+        .also { if (wakePhrase != null) it.string(5, wakePhrase) }
+        .also { if (verify != null) it.string(6, verify.id).uint(7, verify.audio.size.toLong()).float(8, verify.probability).float(9, verify.cutoff) }
+        .toByteArray())
+
+/** What HA's verifier needs to confirm a wake word: [audio] (the second or so before and during it, streamed first), and how sure the tablet was. */
+class EspWakeVerify(val id: String, val audio: ByteArray, val probability: Float, val cutoff: Float)
 
 /** start = false: cancels the run. */
 fun espVoiceStop() = EspFrames.encode(EspMsg.VOICE_REQUEST)
@@ -271,7 +287,7 @@ fun espAudio(pcm: ByteArray, len: Int) = EspFrames.encode(EspMsg.VOICE_AUDIO, Pr
 fun espAudioEnd() = EspFrames.encode(EspMsg.VOICE_AUDIO, ProtoWriter().bool(2, true).toByteArray())
 
 /** Tells HA the reply finished playing (HA uses the announce message for TTS too); it's what moves the satellite back to idle. */
-fun espAnnounceFinished() = EspFrames.encode(EspMsg.ANNOUNCE_FINISHED, ProtoWriter().bool(1, true).toByteArray())
+fun espAnnounceFinished(success: Boolean = true) = EspFrames.encode(EspMsg.ANNOUNCE_FINISHED, ProtoWriter().bool(1, success).toByteArray())
 
 /**
  * HA sends the reply's URL using its own internal address, which a tablet on another network (or HTTPS-only setups)
@@ -288,6 +304,47 @@ fun espReplyUrl(url: String, baseUrl: String): String {
 data class EspHello(val clientInfo: String, val major: Int, val minor: Int)
 data class EspSubscribe(val subscribe: Boolean, val flags: Int)
 data class EspVoiceResponse(val port: Int, val error: Boolean)
+
+/** HA asks the tablet to play [mediaId] (after [preannounce], a chime, if not empty) and show [text]; [startConversation] = listen for an answer after. URLs may be relative. */
+data class EspAnnounce(val mediaId: String, val text: String, val preannounce: String, val startConversation: Boolean)
+
+/** A timer HA keeps for this device: [type] is one of [EspTimer]'s; [active] false = paused. */
+data class EspTimerEvent(val type: Int, val id: String, val name: String, val totalSeconds: Int, val secondsLeft: Int, val active: Boolean)
+
+object EspTimer {
+    const val STARTED = 0
+    const val UPDATED = 1
+    const val CANCELLED = 2
+    const val FINISHED = 3
+}
+
+fun decodeEspAnnounce(payload: ByteArray): EspAnnounce {
+    var media = ""; var text = ""; var pre = ""; var ask = false
+    val r = ProtoReader(payload)
+    r.fields { f, w -> when {
+        f == 1 && w == 2 -> { media = r.string(); true }
+        f == 2 && w == 2 -> { text = r.string(); true }
+        f == 3 && w == 2 -> { pre = r.string(); true }
+        f == 4 && w == 0 -> { ask = r.varint() != 0L; true }
+        else -> false
+    } }
+    return EspAnnounce(media, text, pre, ask)
+}
+
+fun decodeEspTimerEvent(payload: ByteArray): EspTimerEvent {
+    var type = 0; var id = ""; var name = ""; var total = 0; var left = 0; var active = false
+    val r = ProtoReader(payload)
+    r.fields { f, w -> when {
+        f == 1 && w == 0 -> { type = r.varint().toInt(); true }
+        f == 2 && w == 2 -> { id = r.string(); true }
+        f == 3 && w == 2 -> { name = r.string(); true }
+        f == 4 && w == 0 -> { total = r.varint().toInt(); true }
+        f == 5 && w == 0 -> { left = r.varint().toInt(); true }
+        f == 6 && w == 0 -> { active = r.varint() != 0L; true }
+        else -> false
+    } }
+    return EspTimerEvent(type, id, name, total, left, active)
+}
 
 fun decodeEspHello(payload: ByteArray): EspHello {
     var info = ""; var major = 0; var minor = 0
@@ -372,6 +429,8 @@ fun espEventToWs(e: EspEvent): JSONObject? {
         EspEvent.TTS_START -> ev("tts-start", JSONObject().put("tts_input", d["text"].orEmpty()))
         EspEvent.TTS_END -> ev("tts-end", JSONObject().put("tts_output", JSONObject().put("url", d["url"].orEmpty())))
         EspEvent.RUN_END -> JSONObject().put("type", "run-end")
+        // A false trigger is not an error to show; voiceStep ends the turn quietly on this code.
+        EspEvent.WAKE_WORD_REJECTED -> ev("error", JSONObject().put("code", "wake-word-rejected"))
         EspEvent.ERROR -> ev("error", JSONObject().put("code", d["code"].orEmpty()).put("message", d["message"].orEmpty()))
         else -> null
     }
