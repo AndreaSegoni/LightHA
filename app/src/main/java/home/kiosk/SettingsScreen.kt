@@ -476,7 +476,24 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 Text("Messages sent to this tablet with the TTS notify action turn the screen on before they're spoken.", color = TextDim, fontSize = 13.sp)
             }
 
-            // Assistant character group goes here.
+            if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Assistant character") {
+                Toggle("Show an assistant character", settings.assistantCharacter) { settings.assistantCharacter = it }
+                Text("A small animated helper pops up in a corner with the conversation, instead of the bubble at the bottom.", color = TextDim, fontSize = 13.sp)
+                if (settings.assistantCharacter) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        key(settings.assistantStyle) { AssistantCharacter(settings.assistantStyle, AssistantMode.IDLE, 0f, 72) }
+                        Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb"), settings.assistantStyle) { settings.assistantStyle = it }
+                    }
+                    Choices(listOf(0 to "Corner", 1 to "In the bottom bubble"), settings.assistantPlacement) { settings.assistantPlacement = it }
+                    Text("Corner: it pops up beside the dashboard with its own speech bubble. In the bottom bubble: it takes the place of the colour bar under the reply.", color = TextDim, fontSize = 13.sp)
+                    if (settings.assistantPlacement == 0) Choices(listOf(0 to "Bottom right", 1 to "Bottom left"), settings.assistantCorner) { settings.assistantCorner = it }
+                    Choices(listOf(0 to "Small", 1 to "Medium", 2 to "Large"), settings.assistantSize) { settings.assistantSize = it }
+                    if (settings.assistantPlacement == 0) {
+                        Toggle("Keep it on screen", settings.assistantShowIdle) { settings.assistantShowIdle = it }
+                        Text("Stays in its corner between conversations. Tap it to talk.", color = TextDim, fontSize = 13.sp)
+                    }
+                }
+            }
 
             if (page == PAGE_INTERCOM) Group("") {
                 val context = LocalContext.current
