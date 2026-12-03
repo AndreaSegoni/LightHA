@@ -27,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.clickable
@@ -84,10 +85,29 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.json.JSONObject
 
 
+/**
+ * This tablet's private IPv4 addresses for the ESPHome setup text: home network ones, plus a Tailscale one
+ * (100.64.0.0/10) labelled as such; "unknown" if it has none. Needs no permission.
+ */
+private fun siteLocalIp(): String = runCatching {
+    java.net.NetworkInterface.getNetworkInterfaces().asSequence().flatMap { it.inetAddresses.asSequence() }
+        .filterIsInstance<java.net.Inet4Address>()
+        .mapNotNull { a ->
+            val b = a.address
+            when {
+                a.isSiteLocalAddress -> a.hostAddress
+                b[0].toInt() and 0xFF == 100 && b[1].toInt() and 0xC0 == 64 -> "${a.hostAddress} (Tailscale)"
+                else -> null
+            }
+        }.joinToString(", ").ifEmpty { null }
+}.getOrNull() ?: "unknown"
+
 /** Full-screen on-tablet settings. [onReconnect] restarts the HA connection after URL/token changes. */
 @Composable
-fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onReconnect: () -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: StateFlow<EspStatus>, onReconnect: () -> Unit, onResetEncryption: () -> Unit, onClose: () -> Unit) {
     val status by ha.status.collectAsStateWithLifecycle()
+    val espStatus by esp.collectAsStateWithLifecycle()
+    var confirmReset by remember { mutableStateOf(false) }
     val states by ha.states.collectAsStateWithLifecycle()
     val config by lovelace.config.collectAsStateWithLifecycle()
     val dashboard by lovelace.urlPath.collectAsStateWithLifecycle()
@@ -516,6 +536,37 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, onRecon
                 Toggle("Wake the screen for spoken messages", settings.announceWakesScreen) { settings.announceWakesScreen = it }
                 Text("Messages sent to this tablet with the TTS notify action turn the screen on before they're spoken.", color = TextDim, fontSize = 13.sp)
             }
+
+            if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Voice satellite (experimental)") {
+                Toggle("Act as an ESPHome voice satellite", settings.espSatellite) { settings.espSatellite = it }
+                Text("Home Assistant adds this tablet as an ESPHome voice device, the same kind as the Voice Preview Edition. Voice then goes through that device.", color = TextDim, fontSize = 13.sp)
+                if (settings.espSatellite) {
+                    Toggle("Keep connected in the background", settings.espKeepConnected) { settings.espKeepConnected = it }
+                    Text("Stays connected to Home Assistant while another app is in front, with a notification in the status bar. Uses a little more battery.", color = TextDim, fontSize = 13.sp)
+                    Toggle("Let Home Assistant double-check the wake word", settings.espWakeVerify) { settings.espWakeVerify = it }
+                    Text("Sends the second before the wake word to Home Assistant so it can confirm it. Needs Next-generation voice (Labs) and a wake word it supports; otherwise nothing changes.", color = TextDim, fontSize = 13.sp)
+                    Text(when (val s = espStatus) {
+                        EspStatus.Off, EspStatus.Waiting -> "Waiting for Home Assistant"
+                        is EspStatus.Connected -> "Connected to Home Assistant"
+                        is EspStatus.Failed -> s.reason
+                    }, color = Amber, fontSize = 15.sp)
+                    val encrypted = settings.espNoiseKey.isNotEmpty()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (encrypted) "Encrypted" else "Not encrypted yet (Home Assistant sets this up automatically)", color = if (encrypted) Amber else TextDim, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        if (encrypted) OutlinedButton(onClick = { confirmReset = true }) { Text("Reset encryption") }
+                    }
+                    val ip = remember { siteLocalIp() }
+                    Text("In Home Assistant, the tablet should appear under Settings > Devices & services as \"Discovered\": click Add. If it doesn't, add the ESPHome integration yourself with Host: $ip and port 6053. Encryption is set up automatically.", color = TextDim, fontSize = 13.sp)
+                    Text("The assistant used in this mode is picked on the new device's page in Home Assistant.", color = TextDim, fontSize = 13.sp)
+                }
+            }
+            if (confirmReset) AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("Reset encryption?") },
+                text = { Text("Home Assistant will need to re-confirm this tablet. Only do this if you removed it from Home Assistant or it can't connect.") },
+                confirmButton = { TextButton(onClick = { confirmReset = false; onResetEncryption() }) { Text("Reset") } },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            )
 
             if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Assistant character") {
                 Toggle("Show an assistant character", settings.assistantCharacter) { settings.assistantCharacter = it }

@@ -20,8 +20,8 @@ android {
         applicationId = "home.kiosk"
         minSdk = 21
         targetSdk = 34
-        versionCode = 21
-        versionName = "0.8.0"
+        versionCode = 26
+        versionName = "0.9.0"
         // Release builds ship with no server or token: first launch opens Settings.
         buildConfigField("String", "HA_URL", "\"\"")
         buildConfigField("String", "HA_TOKEN", "\"\"")
@@ -80,6 +80,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3") // QR code for "edit on your phone"
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.87") // X25519 + ChaCha20-Poly1305 for the satellite's Noise encryption; Android has neither before API 28-33
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // real org.json; Android's is a stub in unit tests

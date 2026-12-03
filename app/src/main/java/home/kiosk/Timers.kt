@@ -27,9 +27,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 
-/** An Assist timer running for this tablet: [left] seconds as of [at] (elapsedRealtime), frozen while paused. */
-data class AssistTimer(val id: String, val name: String, val left: Int, val at: Long, val active: Boolean) {
+/** An Assist timer running for this tablet: [left] seconds as of [at] (elapsedRealtime), frozen while paused. [satellite]: HA reported it over the ESPHome connection (not polled from mobile_app). */
+data class AssistTimer(val id: String, val name: String, val left: Int, val at: Long, val active: Boolean, val satellite: Boolean = false) {
     fun secondsLeft(now: Long) = if (active) maxOf(0, left - ((now - at) / 1000).toInt()) else left
+}
+
+/** The timers after an event, and what to ring (the text of the alert) when one finished, else null. */
+data class SatelliteTimers(val timers: List<AssistTimer>, val ring: String?)
+
+/**
+ * Folds one ESPHome timer event into [timers], merging by id so mobile_app's polled timers stay as they are. A finished
+ * timer is removed and rings with the same wording HA's "timer finished" push uses ([timerText] for unnamed ones).
+ */
+fun satelliteTimerStep(timers: List<AssistTimer>, e: EspTimerEvent, now: Long): SatelliteTimers {
+    val rest = timers.filterNot { it.satellite && it.id == e.id }
+    return when (e.type) {
+        EspTimer.STARTED, EspTimer.UPDATED ->
+            SatelliteTimers(rest + AssistTimer(e.id, e.name, e.secondsLeft, now, e.active, satellite = true), null)
+        EspTimer.FINISHED -> SatelliteTimers(rest, if (e.name.isNotEmpty()) "${e.name.replaceFirstChar { it.uppercase() }} finished" else timerText(
+            "%d:%02d:%02d timer finished".format(e.totalSeconds / 3600, e.totalSeconds / 60 % 60, e.totalSeconds % 60)))
+        else -> SatelliteTimers(rest, null)
+    }
 }
 
 /** This tablet's timers, shown in the header; see MainActivity's timer refresh. */

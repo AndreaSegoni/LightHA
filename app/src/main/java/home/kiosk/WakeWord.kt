@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import java.io.Closeable
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Wake words bundled in assets/wakeword (id to spoken name). */
 val WAKE_WORDS = listOf("okay_nabu" to "Okay Nabu", "hey_jarvis" to "Hey Jarvis", "hey_mycroft" to "Hey Mycroft", "hey_luna" to "Hey Luna")
@@ -69,9 +70,15 @@ class MicroWakeWord(model: ByteBuffer, stepMs: Int, cutoff: Float, window: Int) 
 
 /**
  * Listens on its own thread until the wake word is heard, then lets go of the mic (so Assist can have it) and
- * calls [onWake] on the main thread. Start it again for the next one.
+ * calls [onWake] on the main thread with the audio just before it (null unless [keepPreRoll]), how sure the model
+ * was and the cutoff it used. Start it again for the next one.
  */
-class WakeWordListener(private val context: Context, private val onMicBroken: () -> Unit, private val onWake: () -> Unit) {
+class WakeWordListener(
+    private val context: Context, private val onMicBroken: () -> Unit,
+    /** True while HA's wake word check is on: only then is the last 1.5 s of audio kept, so otherwise it costs nothing. */
+    private val keepPreRoll: () -> Boolean = { false },
+    private val onWake: (preRoll: ByteArray?, probability: Float, cutoff: Float) -> Unit,
+) {
     @Volatile private var running = false
     private var thread: Thread? = null
 
@@ -113,6 +120,8 @@ class WakeWordListener(private val context: Context, private val onMicBroken: ()
             val bytes = read("tflite")
             val buffer = ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { rewind() }
             MicroWakeWord(buffer, model.stepMs, wakeCutoff(model.cutoff, sensitivity), model.window).use { engine ->
+                val cutoff = wakeCutoff(model.cutoff, sensitivity)
+                val ring = PcmRing(WAKE_PRE_ROLL_BYTES)
                 val size = maxOf(AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200)
                 mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
                 val m = mic!!
@@ -127,11 +136,18 @@ class WakeWordListener(private val context: Context, private val onMicBroken: ()
                     // Some ROMs (LineageOS 14.1 on the Fire HD6) crash Android's audio service on any capture. Don't retry:
                     // every new AudioRecord crashes it again.
                     if (n < 0) { Log.w(TAG, "mic read error $n"); Handler(Looper.getMainLooper()).post(onMicBroken); return Outcome.DONE }
-                    if (n > 0 && engine.process(if (n == chunk.size) chunk else chunk.copyOf(n))) {
-                        Log.i(TAG, "heard $id")
-                        running = false
-                        m.release(); mic = null // free the mic before Assist opens it
-                        Handler(Looper.getMainLooper()).post(onWake)
+                    if (n > 0) {
+                        // Before the engine, so the chunk that completes the word is in the pre-roll too.
+                        val keep = keepPreRoll()
+                        if (keep) ring.write(ByteBuffer.allocate(2 * n).order(ByteOrder.LITTLE_ENDIAN).apply { asShortBuffer().put(chunk, 0, n) }.array()) else ring.clear()
+                        if (engine.process(if (n == chunk.size) chunk else chunk.copyOf(n))) {
+                            Log.i(TAG, "heard $id")
+                            running = false
+                            val pre = if (keep) ring.snapshot() else null
+                            val probability = engine.probability()
+                            m.release(); mic = null // free the mic before Assist opens it
+                            Handler(Looper.getMainLooper()).post { onWake(pre, probability, cutoff) }
+                        }
                     }
                 }
             }

@@ -98,6 +98,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
@@ -105,6 +107,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -113,6 +116,34 @@ import org.json.JSONObject
 class MainActivity : ComponentActivity() {
     private lateinit var settings: Settings
     private var ha: HaClient? = null
+
+    /** The ESPHome voice satellite; only listens while [Settings.espSatellite] is on. Built here so Settings can show its status. */
+    val esp = EspServer(
+        identity = ::espId,
+        wakeWord = { settings.wakeWord.takeIf { it.isNotEmpty() }?.let { id -> wakePhrase()?.let { EspWakeWord(id, it) } } },
+        log = { Log.i("EspServer", it) },
+        noiseKey = { espKeyFromText(settings.espNoiseKey) },
+        saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
+        keyChanged = ::announceEsp,
+        onTimer = { e -> lifecycleScope.launch { onEspTimer(e) } },
+        voiceFlags = { espVoiceFlags(settings.espWakeVerify) },
+        onAnnounce = { a, reply -> lifecycleScope.launch { onEspAnnounce(a, reply) } },
+    )
+    private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
+
+    private fun espId() = espIdentity(android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID),
+        settings.espSeed, Build.MODEL, Build.MANUFACTURER, BuildConfig.VERSION_NAME)
+
+    /** (Re-)announces the satellite over mDNS while it's listening; the TXT records say whether a key is stored. */
+    private fun announceEsp() {
+        if (settings.espSatellite && esp.localPort != 0) mdns.register(espId(), esp.localPort, settings.espNoiseKey.isNotEmpty())
+    }
+
+    /** Settings > Reset encryption: forget the key, hang up on HA (which then asks to re-confirm the tablet) and announce as unencrypted. */
+    fun resetEspEncryption() {
+        settings.espNoiseKey = ""
+        lifecycleScope.launch(Dispatchers.IO) { esp.disconnectAll(); announceEsp() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,7 +162,16 @@ class MainActivity : ComponentActivity() {
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
-        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime).also { this.voice = it }
+        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }).also { this.voice = it }
+        // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
+        if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
+            settings.espSeed = java.util.UUID.randomUUID().toString()
+        lifecycleScope.launch { snapshotFlow { settings.espSatellite }.collect { on -> withContext(Dispatchers.IO) { if (on) { esp.start(); announceEsp() } else { mdns.unregister(); esp.stop(); activeTimers.value = activeTimers.value.filterNot { it.satellite } } } } }
+        // The foreground service (notification text, background connection) follows the satellite and its setting.
+        lifecycleScope.launch { esp.status.collect { satelliteConnected.value = it is EspStatus.Connected } }
+        lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
+        // The offered voice features changed: HA only reads them when it connects, so have it reconnect once.
+        lifecycleScope.launch { snapshotFlow { settings.espWakeVerify }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
         // An Assist turn holds the mic, so a call coming in then gets "busy".
         val intercom = Intercom(this, lifecycleScope, settings, busy = { voice.state.value != null }, onRing = ::wakeScreen).also { this.intercom = it }
         lifecycleScope.launch { snapshotFlow { settings.intercomCall to settings.intercomReceive }.collect { intercom.apply(it.first, it.second) } }
@@ -148,7 +188,10 @@ class MainActivity : ComponentActivity() {
         }
 
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
-        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }) { wakeScreen(); voice.start(settings.voicePipeline, wakePhrase()) }
+        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }) { pre, probability, cutoff ->
+            wakeScreen()
+            voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) })
+        }
         lifecycleScope.launch {
             combine(voice.state, intercom.state, snapshotFlow { (settings.wakeWord to settings.wakeSensitivity).takeIf { !settings.micBroken && !settings.wakePaused } }) { turn, call, w ->
                 w.takeIf { turn == null && call == null }
@@ -250,7 +293,7 @@ class MainActivity : ComponentActivity() {
                 if (!show || !ask) return@collectLatest
                 while (true) {
                     runCatching { ha.postJson("/api/intent/handle", JSONObject().put("name", "HassTimerStatus")) }
-                        .onSuccess { activeTimers.value = parseTimers(it, dev, SystemClock.elapsedRealtime()) }
+                        .onSuccess { activeTimers.value = parseTimers(it, dev, SystemClock.elapsedRealtime()) + activeTimers.value.filter { t -> t.satellite } }
                         .onFailure { Log.w("Timers", "status failed: $it") }
                     if (activeTimers.value.isEmpty()) break
                     delay(60_000)
@@ -274,9 +317,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        applyService() // Android 12+ only lets a visible app start it
+    }
+
+    /** Runs [SatelliteService] while the satellite and "Keep connected in the background" are on; starting waits for a visible activity. */
+    private fun applyService() {
+        if (!(settings.espSatellite && settings.espKeepConnected)) SatelliteService.stop(this)
+        else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) SatelliteService.start(this)
+    }
+
     override fun onDestroy() {
+        SatelliteService.stop(this) // the server stops below, so there's nothing left to keep alive; onStart brings it back after a recreate
         stopTimer()
         wake?.stop()
+        mdns.unregister()
+        esp.stop()
         intercom?.apply(call = false, receive = false)
         unregisterReceiver(battery)
         unregisterReceiver(screen)
@@ -389,7 +446,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** HA's announcement: wakes the screen only if the spoken-message setting says so, then plays like a spoken message. */
+    private fun onEspAnnounce(a: EspAnnounce, reply: (Boolean) -> Unit) {
+        val v = voice
+        if (v == null) { lifecycleScope.launch(Dispatchers.IO) { reply(false) }; return }
+        if (settings.announceWakesScreen) wakeScreen()
+        v.announce(a, reply)
+    }
+
     private fun stopTimer() { ringing?.cancel() }
+
+    /**
+     * A timer event from HA over the satellite connection: chips are updated by [satelliteTimerStep], and a finished one
+     * rings through [ringTimer], the same alert HA's "timer finished" push uses. With chips off only the ring remains.
+     */
+    private fun onEspTimer(e: EspTimerEvent) {
+        val r = satelliteTimerStep(activeTimers.value, e, SystemClock.elapsedRealtime())
+        if (settings.showTimers) activeTimers.value = r.timers
+        r.ring?.let { ringTimer(it) }
+    }
 
     private fun minuteTicks() = kotlinx.coroutines.flow.flow { while (true) { emit(Unit); delay(60_000) } }
     private var intercom: Intercom? = null
@@ -641,7 +716,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 
     if (showSettings) {
         BackHandler { showSettings = false }
-        SettingsScreen(settings, ha, lovelace, onReconnect, onClose = { showSettings = false })
+        SettingsScreen(settings, ha, lovelace, activity.esp.status, onReconnect, onResetEncryption = activity::resetEspEncryption, onClose = { showSettings = false })
         return
     }
     BackHandler(enabled = subview != null) { subview = null }
