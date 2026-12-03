@@ -73,9 +73,12 @@ class EspServerTest {
         s.send(EspGolden.HA_SUBSCRIBE_STATES) // no reply
         s.send(EspGolden.HA_VOICE_CONFIG)
         s.send(EspGolden.HA_SUBSCRIBE_VOICE) // no reply
+        // A ping after the subscribe: its pong proves the subscribe was handled, since one connection's
+        // messages are handled in order. `ready` alone can't, when an earlier connection already subscribed.
+        s.send(EspGolden.HA_PING)
         s.expect(
             EspGolden.TABLET_HELLO, EspGolden.TABLET_DEVICE_INFO_NOISE, EspGolden.TABLET_LIST_DONE, EspGolden.TABLET_CAPABILITIES,
-            EspGolden.TABLET_PONG, EspGolden.TABLET_VOICE_CONFIG,
+            EspGolden.TABLET_PONG, EspGolden.TABLET_VOICE_CONFIG, EspGolden.TABLET_PONG,
         )
         waitFor("ready") { server.ready }
     }
