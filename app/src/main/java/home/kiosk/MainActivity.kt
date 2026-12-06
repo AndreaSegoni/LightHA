@@ -716,7 +716,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 
     if (showSettings) {
         BackHandler { showSettings = false }
-        SettingsScreen(settings, ha, lovelace, activity.esp.status, onReconnect, onResetEncryption = activity::resetEspEncryption, onClose = { showSettings = false })
+        SettingsScreen(settings, ha, lovelace, activity.esp.status, activity.esp.identity().mac, onReconnect, onResetEncryption = activity::resetEspEncryption, onClose = { showSettings = false })
         return
     }
     BackHandler(enabled = subview != null) { subview = null }

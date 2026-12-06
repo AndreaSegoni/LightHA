@@ -82,6 +82,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.json.JSONArray
 import org.json.JSONObject
 
 
@@ -104,7 +105,7 @@ private fun siteLocalIp(): String = runCatching {
 
 /** Full-screen on-tablet settings. [onReconnect] restarts the HA connection after URL/token changes. */
 @Composable
-fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: StateFlow<EspStatus>, onReconnect: () -> Unit, onResetEncryption: () -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: StateFlow<EspStatus>, espMac: String, onReconnect: () -> Unit, onResetEncryption: () -> Unit, onClose: () -> Unit) {
     val status by ha.status.collectAsStateWithLifecycle()
     val espStatus by esp.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
@@ -474,20 +475,46 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 if (settings.voiceButton || settings.wakeWord.isNotEmpty()) {
                     var pipelines by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
                     var preferred by remember { mutableStateOf("") }
-                    LaunchedEffect(status) {
+                    var satSelect by remember { mutableStateOf<String?>(null) } // set once HA has added the satellite
+                    var syncFailed by remember { mutableStateOf(false) }
+                    val pipelineScope = rememberCoroutineScope()
+                    LaunchedEffect(status, settings.espSatellite) {
                         if (status != Status.CONNECTED) return@LaunchedEffect
                         runCatching { ha.request("assist_pipeline/pipeline/list") as JSONObject }.onSuccess { r ->
                             val arr = r.getJSONArray("pipelines")
                             pipelines = (0 until arr.length()).map { arr.getJSONObject(it).let { p -> p.getString("id") to p.optString("name") } }
                             preferred = pipelines.firstOrNull { it.first == r.optString("preferred_pipeline") }?.second.orEmpty()
                         }
+                        satSelect = if (!settings.espSatellite) null
+                            else runCatching { espPipelineSelect(ha.request("config/entity_registry/list") as JSONArray, espMac) }.getOrNull()
                     }
+                    // In satellite mode HA's select is what's used, so show its choice (it holds pipeline names).
+                    val haChoice = satSelect?.let { states[it]?.state }
                     Text("Pipeline", color = Color.White, fontSize = 15.sp)
                     Choices(
                         listOf(-1 to if (preferred.isEmpty()) "Default" else "Default ($preferred)") + pipelines.mapIndexed { i, p -> i to p.second },
-                        pipelines.indexOfFirst { it.first == settings.voicePipeline },
-                    ) { settings.voicePipeline = pipelines.getOrNull(it)?.first.orEmpty() }
+                        if (haChoice != null) pipelines.indexOfFirst { it.second == haChoice } else pipelines.indexOfFirst { it.first == settings.voicePipeline },
+                    ) { i ->
+                        val p = pipelines.getOrNull(i)
+                        settings.voicePipeline = p?.first.orEmpty()
+                        satSelect?.let { id ->
+                            pipelineScope.launch {
+                                syncFailed = runCatching {
+                                    ha.request("call_service") {
+                                        put("domain", "select"); put("service", "select_option")
+                                        put("target", JSONObject().put("entity_id", id))
+                                        put("service_data", JSONObject().put("option", p?.second ?: "preferred"))
+                                    }
+                                }.isFailure
+                            }
+                        }
+                    }
                     Text("Say the wake word or tap the mic in the header, then talk. Home Assistant hears when you stop. Set up pipelines under Settings > Voice assistants in Home Assistant.", color = TextDim, fontSize = 13.sp)
+                    if (settings.espSatellite && (satSelect == null || syncFailed)) Text(
+                        if (syncFailed) "Couldn't change the satellite's assistant in Home Assistant. Pick it on the tablet's device page there."
+                        else "In satellite mode the assistant is set on the tablet's device page in Home Assistant. Once Home Assistant has added the tablet, picking one here sets it there.",
+                        color = Color(0xFFE57373), fontSize = 13.sp,
+                    )
                 }
             }
 
@@ -557,7 +584,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     }
                     val ip = remember { siteLocalIp() }
                     Text("In Home Assistant, the tablet should appear under Settings > Devices & services as \"Discovered\": click Add. If it doesn't, add the ESPHome integration yourself with Host: $ip and port 6053. Encryption is set up automatically.", color = TextDim, fontSize = 13.sp)
-                    Text("The assistant used in this mode is picked on the new device's page in Home Assistant.", color = TextDim, fontSize = 13.sp)
+                    Text("The Pipeline setting above also sets this tablet's assistant on its device page in Home Assistant.", color = TextDim, fontSize = 13.sp)
                 }
             }
             if (confirmReset) AlertDialog(
