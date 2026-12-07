@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
     private var ha: HaClient? = null
 
     /** The ESPHome voice satellite; only listens while [Settings.espSatellite] is on. Built here so Settings can show its status. */
-    val esp = EspServer(
+    val esp: EspServer = EspServer(
         identity = ::espId,
         wakeWords = ::espWakeWords,
         log = { Log.i("EspServer", it) },
@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
     private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
 
     /** HA's media player for this tablet; built when first needed. Its state changes go to HA off the main thread. */
-    private val player by lazy { TabletPlayer(this, { Log.i("TabletPlayer", it) }) { lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } } }
+    private val player: TabletPlayer by lazy { TabletPlayer(this, { Log.i("TabletPlayer", it) }) { lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } } }
 
     /** What HA's wake word picker shows: the bundled words, the downloaded one if chosen, and the active one. */
     private fun espWakeWords() = espOfferedWords(WAKE_WORDS, settings.wakeWord, settings.wakeWordLabel)
