@@ -47,6 +47,12 @@ class EspServer(
     private val onTimer: (EspTimerEvent) -> Unit = {},
     /** HA's wake word picker chose these ids (none = Off); the caller decides what to accept and applies it on the main thread. */
     private val onWakeWords: (List<String>) -> Unit = {},
+    /** Whether to list the Mute switch, read on each request. */
+    private val muteSwitch: () -> Boolean = { false },
+    /** The Mute switch's state: whether the wake word is paused. */
+    private val muted: () -> Boolean = { false },
+    /** HA turned the Mute switch on or off; the caller applies it on the main thread. */
+    private val onMute: (Boolean) -> Unit = {},
 ) {
     private val _status = MutableStateFlow<EspStatus>(EspStatus.Off)
     val status: StateFlow<EspStatus> = _status
@@ -95,6 +101,16 @@ class EspServer(
     fun disconnectAll() {
         val all = synchronized(lock) { conns.toList() }
         for (c in all) { c.write(espDisconnectRequest()); c.close() }
+    }
+
+    /**
+     * Sends the Mute switch's state to every connection that subscribed to states (a no-op while the switch is off).
+     * Writes to sockets: call it off the main thread.
+     */
+    fun pushMute(on: Boolean = muted()) {
+        if (!muteSwitch()) return
+        val frame = espMuteState(on)
+        synchronized(lock) { conns.filter { it.wantsStates } }.forEach { it.write(frame) }
     }
 
     private fun accept(ss: ServerSocket) {
@@ -205,6 +221,8 @@ class EspServer(
         @Volatile var clientInfo: String? = null
         /** HA subscribed with WAKE_WORD_AUDIO (bit 8): it will verify wake words, so send it the pre-roll. */
         @Volatile var wantsWakeAudio = false
+        /** HA asked for entity states: it gets every change from now on. */
+        @Volatile var wantsStates = false
         /** This connection is encrypted: the only kind HA may set a key over. */
         @Volatile private var secure = false
         @Volatile private var layer: FrameLayer? = null
@@ -335,7 +353,18 @@ class EspServer(
                 EspMsg.DISCONNECT_REQUEST -> { write(espDisconnectOk()); return false }
                 EspMsg.PING_REQUEST -> write(espPong())
                 EspMsg.DEVICE_INFO_REQUEST -> write(espDeviceInfo(identity(), voiceFlags()))
-                EspMsg.LIST_ENTITIES_REQUEST -> write(espListDone())
+                EspMsg.LIST_ENTITIES_REQUEST -> {
+                    if (muteSwitch()) write(espListMute())
+                    write(espListDone())
+                }
+                EspMsg.SUBSCRIBE_STATES -> {
+                    wantsStates = true
+                    if (muteSwitch()) write(espMuteState(muted()))
+                }
+                EspMsg.SWITCH_COMMAND -> {
+                    val c = decodeEspSwitchCommand(payload)
+                    if (c.key == ESP_KEY_MUTE && muteSwitch()) { onMute(c.state); pushMute(c.state) }
+                }
                 EspMsg.CAPABILITIES_REQUEST -> write(espCapabilities(voiceFlags()))
                 EspMsg.VOICE_CONFIG_REQUEST -> write(espVoiceConfig(wakeWords()))
                 EspMsg.SUBSCRIBE_VOICE -> {

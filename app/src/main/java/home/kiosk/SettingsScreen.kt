@@ -572,6 +572,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     Text("Stays connected to Home Assistant while another app is in front, with a notification in the status bar. Uses a little more battery.", color = TextDim, fontSize = 13.sp)
                     Toggle("Let Home Assistant double-check the wake word", settings.espWakeVerify) { settings.espWakeVerify = it }
                     Text("Sends the second before the wake word to Home Assistant so it can confirm it. Needs Next-generation voice (Labs) and a wake word it supports; otherwise nothing changes.", color = TextDim, fontSize = 13.sp)
+                    Toggle("Show a mute switch in Home Assistant", settings.espMuteSwitch) { settings.espMuteSwitch = it }
+                    Text("Adds a Mute switch to the tablet's device page. While it's on, the wake word is paused, like the switch on the Voice Preview Edition.", color = TextDim, fontSize = 13.sp)
                     Text(when (val s = espStatus) {
                         EspStatus.Off, EspStatus.Waiting -> "Waiting for Home Assistant"
                         is EspStatus.Connected -> "Connected to Home Assistant"

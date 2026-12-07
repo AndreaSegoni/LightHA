@@ -129,6 +129,9 @@ class MainActivity : ComponentActivity() {
         voiceFlags = { espVoiceFlags(settings.espWakeVerify) },
         onAnnounce = { a, reply -> lifecycleScope.launch { onEspAnnounce(a, reply) } },
         onWakeWords = { ids -> lifecycleScope.launch { onEspWakeWords(ids) } },
+        muteSwitch = { settings.espMuteSwitch },
+        muted = { settings.wakePaused },
+        onMute = { on -> lifecycleScope.launch { settings.wakePaused = on } },
     )
     private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
 
@@ -191,6 +194,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
         // The offered voice features changed: HA only reads them when it connects, so have it reconnect once.
         lifecycleScope.launch { snapshotFlow { settings.espWakeVerify }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
+        // The Mute switch is the wake word's pause: HA sees it however it changed (its own switch, the notify command, Resume in Settings).
+        lifecycleScope.launch { snapshotFlow { settings.wakePaused }.drop(1).collect { withContext(Dispatchers.IO) { esp.pushMute() } } }
+        // The entities offered changed: HA only lists them when it connects.
+        lifecycleScope.launch { snapshotFlow { settings.espMuteSwitch }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
         // HA's wake word picker only reads the tablet's word when it connects, so a change made here has it reconnect (one HA made itself doesn't).
         lifecycleScope.launch {
             snapshotFlow { settings.wakeWord }.drop(1).collect { id ->

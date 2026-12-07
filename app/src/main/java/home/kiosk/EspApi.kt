@@ -41,6 +41,11 @@ class ProtoWriter {
         }
     }
 
+    /** proto3 fixed32 (wire type 5), little-endian: entity keys. */
+    fun fixed32(field: Int, v: Int) = apply {
+        if (v != 0) { tag(field, 5); for (i in 0..3) out.write((v ushr (8 * i)) and 0xFF) }
+    }
+
     /** A sub-message, or an element of a repeated string: written even when empty. */
     fun message(field: Int, b: ByteArray, len: Int = b.size) = apply { tag(field, 2); varint(len.toLong()); out.write(b, 0, len) }
 
@@ -79,6 +84,14 @@ class ProtoReader(private val b: ByteArray, private var p: Int = 0, private val 
         return java.lang.Float.intBitsToFloat(bits)
     }
 
+    fun fixed32(): Int {
+        if (end - p < 4) throw EspProtocolException("Short fixed32")
+        var v = 0
+        for (i in 0..3) v = v or ((b[p + i].toInt() and 0xFF) shl (8 * i))
+        p += 4
+        return v
+    }
+
     fun skip(wire: Int) {
         when (wire) {
             0 -> varint()
@@ -114,7 +127,11 @@ object EspMsg {
     const val DEVICE_INFO_REQUEST = 9
     const val DEVICE_INFO_RESPONSE = 10
     const val LIST_ENTITIES_REQUEST = 11
+    const val LIST_SWITCH = 17
     const val LIST_ENTITIES_DONE = 19
+    const val SUBSCRIBE_STATES = 20
+    const val SWITCH_STATE = 26
+    const val SWITCH_COMMAND = 33
     const val SUBSCRIBE_VOICE = 89
     const val VOICE_REQUEST = 90
     const val VOICE_RESPONSE = 91
@@ -248,6 +265,16 @@ fun espSetKeyResponse(ok: Boolean) = EspFrames.encode(EspMsg.NOISE_SET_KEY_RESPO
 fun espPong() = EspFrames.encode(EspMsg.PING_RESPONSE)
 fun espListDone() = EspFrames.encode(EspMsg.LIST_ENTITIES_DONE)
 
+/** Entity keys: HA only needs them to be unique on this device and stable. */
+const val ESP_KEY_MUTE = 1001
+const val ESP_KEY_PLAYER = 1002
+
+/** The Mute switch (entity category CONFIG, like the Voice Preview Edition's). */
+fun espListMute() = EspFrames.encode(EspMsg.LIST_SWITCH,
+    ProtoWriter().string(1, "mute").fixed32(2, ESP_KEY_MUTE).string(3, "Mute").string(5, "mdi:microphone-off").uint(8, 1).toByteArray())
+
+fun espMuteState(on: Boolean) = EspFrames.encode(EspMsg.SWITCH_STATE, ProtoWriter().fixed32(1, ESP_KEY_MUTE).bool(2, on).toByteArray())
+
 /** VOICE_ASSISTANT (1) | API_AUDIO (4): audio travels over this connection, not UDP. */
 private const val VOICE_FLAGS = 5L
 
@@ -365,6 +392,20 @@ fun decodeEspTimerEvent(payload: ByteArray): EspTimerEvent {
         else -> false
     } }
     return EspTimerEvent(type, id, name, total, left, active)
+}
+
+/** SwitchCommandRequest: HA turns the entity with [key] on or off. */
+data class EspSwitchCommand(val key: Int, val state: Boolean)
+
+fun decodeEspSwitchCommand(payload: ByteArray): EspSwitchCommand {
+    var key = 0; var on = false
+    val r = ProtoReader(payload)
+    r.fields { f, w -> when {
+        f == 1 && w == 5 -> { key = r.fixed32(); true }
+        f == 2 && w == 0 -> { on = r.varint() != 0L; true }
+        else -> false
+    } }
+    return EspSwitchCommand(key, on)
 }
 
 /** SET_CONFIG (123): the wake word ids HA's picker chose; none means Off. */

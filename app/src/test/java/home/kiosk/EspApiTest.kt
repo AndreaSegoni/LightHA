@@ -81,6 +81,19 @@ class EspApiTest {
         same(EspGolden.TABLET_VOICE_CONFIG_MUTED, espVoiceConfig(EspVoiceConfig(listOf(wake, jarvis), null)))
     }
 
+    @Test fun theMuteSwitchMatchesTheLibrary() {
+        same(EspGolden.TABLET_LIST_MUTE, espListMute())
+        same(EspGolden.TABLET_MUTE_ON, espMuteState(true))
+        same(EspGolden.TABLET_MUTE_OFF, espMuteState(false))
+    }
+
+    @Test fun switchCommandsDecode() {
+        assertEquals(EspMsg.SWITCH_COMMAND, frame(EspGolden.HA_SWITCH_MUTE_ON).first)
+        assertEquals(EspSwitchCommand(1001, true), decodeEspSwitchCommand(frame(EspGolden.HA_SWITCH_MUTE_ON).second))
+        assertEquals(EspSwitchCommand(1001, false), decodeEspSwitchCommand(frame(EspGolden.HA_SWITCH_MUTE_OFF).second))
+        assertThrows(EspProtocolException::class.java) { decodeEspSwitchCommand(byteArrayOf(0x0d, 1, 2)) } // key cut short
+    }
+
     @Test fun setConfigurationDecodes() {
         assertEquals(EspMsg.VOICE_SET_CONFIG, frame(EspGolden.HA_SET_CONFIG_JARVIS).first)
         assertEquals(listOf("okay_nabu"), decodeEspSetConfig(frame(EspGolden.HA_SET_CONFIG).second))
