@@ -30,7 +30,7 @@ private const val MAX_CONNECTIONS = 4
  */
 class EspServer(
     private val port: Int = 6053,
-    private val identity: () -> EspIdentity,
+    val identity: () -> EspIdentity,
     private val wakeWord: () -> EspWakeWord?,
     private val log: (String) -> Unit = {},
     /** The stored 32-byte key, or null while there is none. */

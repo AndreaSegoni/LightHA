@@ -1,5 +1,6 @@
 package home.kiosk
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -221,6 +222,15 @@ fun espIdentity(androidId: String?, savedSeed: String, model: String, manufactur
         model = model, manufacturer = manufacturer, friendlyName = "LightHA $model", version = version,
     )
 }
+
+/**
+ * This tablet's "Assistant" select in HA's entity registry (`config/entity_registry/list`), or null until HA has
+ * added the satellite. Satellite turns use that select, not the run's pipeline; HA keys it "<mac>-pipeline".
+ */
+fun espPipelineSelect(registry: JSONArray, mac: String): String? =
+    (0 until registry.length()).map { registry.getJSONObject(it) }
+        .firstOrNull { it.optString("platform") == "esphome" && it.optString("unique_id").equals("$mac-pipeline", ignoreCase = true) }
+        ?.optString("entity_id")
 
 // What the tablet sends: each returns a whole frame.
 

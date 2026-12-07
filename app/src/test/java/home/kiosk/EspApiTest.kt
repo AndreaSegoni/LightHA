@@ -14,6 +14,17 @@ class EspApiTest {
 
     private fun same(hex: String, actual: ByteArray) = assertArrayEquals(hex, EspGolden.bytes(hex), actual)
 
+    @Test fun findsThisTabletsAssistantSelect() {
+        val registry = org.json.JSONArray("""[
+            {"entity_id":"select.other_assistant","platform":"esphome","unique_id":"02:4C:48:00:00:01-pipeline"},
+            {"entity_id":"select.lightha_assist","platform":"mobile_app","unique_id":"02:4C:48:A1:B2:C3-pipeline"},
+            {"entity_id":"select.lightha_vad","platform":"esphome","unique_id":"02:4C:48:A1:B2:C3-vad_sensitivity"},
+            {"entity_id":"select.lightha_assistant","platform":"esphome","unique_id":"02:4c:48:a1:b2:c3-pipeline"}
+        ]""")
+        assertEquals("select.lightha_assistant", espPipelineSelect(registry, id.mac))
+        assertNull(espPipelineSelect(org.json.JSONArray(), id.mac))
+    }
+
     /** The one frame in a golden string: (message type, payload). */
     private fun frame(hex: String) = EspFrameDecoder().feed(EspGolden.bytes(hex)).single()
 
