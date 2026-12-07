@@ -35,7 +35,7 @@ class EspApiTest {
         same(EspGolden.TABLET_PONG, espPong())
         same(EspGolden.TABLET_DISCONNECT_OK, espDisconnectOk())
         same(EspGolden.TABLET_CAPABILITIES, espCapabilities())
-        same(EspGolden.TABLET_VOICE_CONFIG, espVoiceConfig(wake))
+        same(EspGolden.TABLET_VOICE_CONFIG, espVoiceConfig(EspVoiceConfig(listOf(wake), "okay_nabu")))
         same(EspGolden.TABLET_START, espVoiceStart("Okay Nabu"))
         same(EspGolden.TABLET_START_TAP, espVoiceStart(null))
         same(EspGolden.TABLET_AUDIO, espAudio(ByteArray(8) { it.toByte() }, 8))
@@ -69,9 +69,38 @@ class EspApiTest {
     }
 
     @Test fun noWakeWordMeansEmptyListsAndMaxOne() {
-        val (type, payload) = EspFrameDecoder().feed(espVoiceConfig(null)).single()
+        val (type, payload) = EspFrameDecoder().feed(espVoiceConfig(EspVoiceConfig(emptyList(), null))).single()
         assertEquals(EspMsg.VOICE_CONFIG_RESPONSE, type)
         assertArrayEquals(byteArrayOf(0x18, 1), payload)
+    }
+
+    private val jarvis = EspWakeWord("hey_jarvis", "Hey Jarvis")
+
+    @Test fun theWakeWordPickerListMatchesTheLibrary() {
+        same(EspGolden.TABLET_VOICE_CONFIG_TWO, espVoiceConfig(EspVoiceConfig(listOf(wake, jarvis), "hey_jarvis")))
+        same(EspGolden.TABLET_VOICE_CONFIG_MUTED, espVoiceConfig(EspVoiceConfig(listOf(wake, jarvis), null)))
+    }
+
+    @Test fun setConfigurationDecodes() {
+        assertEquals(EspMsg.VOICE_SET_CONFIG, frame(EspGolden.HA_SET_CONFIG_JARVIS).first)
+        assertEquals(listOf("okay_nabu"), decodeEspSetConfig(frame(EspGolden.HA_SET_CONFIG).second))
+        assertEquals(listOf("hey_jarvis"), decodeEspSetConfig(frame(EspGolden.HA_SET_CONFIG_JARVIS).second))
+        assertEquals(emptyList<String>(), decodeEspSetConfig(frame(EspGolden.HA_SET_CONFIG_NONE).second))
+    }
+
+    @Test fun offeredWordsAreTheBundledOnesPlusTheChosenDownloadedOne() {
+        val bundled = listOf("okay_nabu" to "Okay Nabu", "hey_jarvis" to "Hey Jarvis")
+        assertEquals(EspVoiceConfig(listOf(wake, jarvis), "hey_jarvis"), espOfferedWords(bundled, "hey_jarvis", ""))
+        assertEquals(EspVoiceConfig(listOf(wake, jarvis), null), espOfferedWords(bundled, "", ""))
+        val extra = EspWakeWord("catalog:computer", "Computer")
+        assertEquals(EspVoiceConfig(listOf(wake, jarvis, extra), "catalog:computer"), espOfferedWords(bundled, "catalog:computer", "Computer"))
+    }
+
+    @Test fun aSetConfigurationPicksTheFirstWordTheTabletHas() {
+        val offered = listOf(wake, jarvis)
+        assertEquals("hey_jarvis", espWakeChoice(listOf("nope", "hey_jarvis", "okay_nabu"), offered))
+        assertEquals("", espWakeChoice(emptyList(), offered)) // Off
+        assertNull(espWakeChoice(listOf("nope"), offered))
     }
 
     @Test fun haRequestsDecode() {

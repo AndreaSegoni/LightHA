@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
     /** The ESPHome voice satellite; only listens while [Settings.espSatellite] is on. Built here so Settings can show its status. */
     val esp = EspServer(
         identity = ::espId,
-        wakeWord = { settings.wakeWord.takeIf { it.isNotEmpty() }?.let { id -> wakePhrase()?.let { EspWakeWord(id, it) } } },
+        wakeWords = ::espWakeWords,
         log = { Log.i("EspServer", it) },
         noiseKey = { espKeyFromText(settings.espNoiseKey) },
         saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
@@ -128,8 +128,27 @@ class MainActivity : ComponentActivity() {
         onTimer = { e -> lifecycleScope.launch { onEspTimer(e) } },
         voiceFlags = { espVoiceFlags(settings.espWakeVerify) },
         onAnnounce = { a, reply -> lifecycleScope.launch { onEspAnnounce(a, reply) } },
+        onWakeWords = { ids -> lifecycleScope.launch { onEspWakeWords(ids) } },
     )
     private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
+
+    /** What HA's wake word picker shows: the bundled words, the downloaded one if chosen, and the active one. */
+    private fun espWakeWords() = espOfferedWords(WAKE_WORDS, settings.wakeWord, settings.wakeWordLabel)
+
+    /** The wake word id HA's picker last set; the change it causes isn't one HA needs telling about. */
+    private var wakeFromHa: String? = null
+
+    /** HA's picker chose a wake word: take it if the tablet has it (and may listen), none = Off. */
+    private fun onEspWakeWords(ids: List<String>) {
+        val id = espWakeChoice(ids, espWakeWords().available) ?: run { Log.w("EspServer", "Ignoring unknown wake word from HA: $ids"); return }
+        if (id == settings.wakeWord) return
+        if (id.isNotEmpty() && ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Log.w("EspServer", "Ignoring wake word from HA: no microphone permission"); return
+        }
+        wakeFromHa = id
+        if (WAKE_WORDS.any { it.first == id }) settings.wakeWordLabel = ""
+        settings.wakeWord = id
+    }
 
     private fun espId() = espIdentity(android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID),
         settings.espSeed, Build.MODEL, Build.MANUFACTURER, BuildConfig.VERSION_NAME)
@@ -172,6 +191,13 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
         // The offered voice features changed: HA only reads them when it connects, so have it reconnect once.
         lifecycleScope.launch { snapshotFlow { settings.espWakeVerify }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
+        // HA's wake word picker only reads the tablet's word when it connects, so a change made here has it reconnect (one HA made itself doesn't).
+        lifecycleScope.launch {
+            snapshotFlow { settings.wakeWord }.drop(1).collect { id ->
+                if (id == wakeFromHa) wakeFromHa = null
+                else withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() }
+            }
+        }
         // An Assist turn holds the mic, so a call coming in then gets "busy".
         val intercom = Intercom(this, lifecycleScope, settings, busy = { voice.state.value != null }, onRing = ::wakeScreen).also { this.intercom = it }
         lifecycleScope.launch { snapshotFlow { settings.intercomCall to settings.intercomReceive }.collect { intercom.apply(it.first, it.second) } }

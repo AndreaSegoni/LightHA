@@ -28,12 +28,15 @@ class EspServerTest {
     @Volatile private var flags = 5L
     private val announces = LinkedBlockingQueue<Pair<EspAnnounce, (Boolean) -> Unit>>()
     private val timers = LinkedBlockingQueue<EspTimerEvent>()
+    @Volatile private var voiceConfig = EspVoiceConfig(listOf(EspWakeWord("okay_nabu", "Okay Nabu")), "okay_nabu")
+    private val wakeSets = LinkedBlockingQueue<List<String>>()
     private val psk = EspGolden.bytes(EspGolden.NOISE_PSK)
 
     @Before fun setUp() {
-        server = EspServer(0, { identity }, { EspWakeWord("okay_nabu", "Okay Nabu") },
+        server = EspServer(0, { identity }, { voiceConfig },
             noiseKey = { stored }, saveNoiseKey = { stored = it }, keyChanged = { keyChanges++ },
-            voiceFlags = { flags }, onAnnounce = { a, reply -> announces.put(a to reply) }, onTimer = { timers.put(it) })
+            voiceFlags = { flags }, onAnnounce = { a, reply -> announces.put(a to reply) }, onTimer = { timers.put(it) },
+            onWakeWords = { wakeSets.put(it) })
         server.start()
     }
 
@@ -213,6 +216,21 @@ class EspServerTest {
         assertNull(plain.wakeAudio)
     }
 
+    @Test fun theWakeWordPickerIsAnsweredAndItsChoiceHandedOver() {
+        voiceConfig = EspVoiceConfig(listOf(EspWakeWord("okay_nabu", "Okay Nabu"), EspWakeWord("hey_jarvis", "Hey Jarvis")), "hey_jarvis")
+        val s = connect()
+        s.send(EspGolden.HA_HELLO)
+        s.expect(EspGolden.TABLET_HELLO)
+        s.send(EspGolden.HA_VOICE_CONFIG)
+        s.expect(EspGolden.TABLET_VOICE_CONFIG_TWO)
+        s.send(EspGolden.HA_SET_CONFIG, EspGolden.HA_SET_CONFIG_JARVIS, EspGolden.HA_SET_CONFIG_NONE) // no reply
+        assertEquals(listOf("okay_nabu"), wakeSets.poll(5, TimeUnit.SECONDS))
+        assertEquals(listOf("hey_jarvis"), wakeSets.poll(5, TimeUnit.SECONDS))
+        assertEquals(emptyList<String>(), wakeSets.poll(5, TimeUnit.SECONDS))
+        s.send(EspGolden.HA_PING) // barrier: the connection carries on
+        s.expect(EspGolden.TABLET_PONG)
+    }
+
     /** Home Assistant's side of an encrypted connection, built from the same Noise code. */
     private inner class NoiseClient(private val s: Socket, key: ByteArray) {
         private val noise = EspNoiseInitiator(key)
@@ -348,7 +366,7 @@ class EspServerTest {
 
     @Test fun aPortInUseIsReported() {
         ServerSocket(0).use { taken ->
-            val other = EspServer(taken.localPort, { identity }, { null })
+            val other = EspServer(taken.localPort, { identity }, { EspVoiceConfig(emptyList(), null) })
             other.start()
             assertEquals(EspStatus.Failed("Port ${taken.localPort} is in use"), other.status.value)
             other.stop()

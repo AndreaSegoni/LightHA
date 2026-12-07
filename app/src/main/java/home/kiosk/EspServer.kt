@@ -31,7 +31,7 @@ private const val MAX_CONNECTIONS = 4
 class EspServer(
     private val port: Int = 6053,
     val identity: () -> EspIdentity,
-    private val wakeWord: () -> EspWakeWord?,
+    private val wakeWords: () -> EspVoiceConfig,
     private val log: (String) -> Unit = {},
     /** The stored 32-byte key, or null while there is none. */
     private val noiseKey: () -> ByteArray? = { null },
@@ -45,6 +45,8 @@ class EspServer(
     private val onAnnounce: (EspAnnounce, (Boolean) -> Unit) -> Unit = { _, reply -> reply(false) },
     /** HA's timer list for this device changed. */
     private val onTimer: (EspTimerEvent) -> Unit = {},
+    /** HA's wake word picker chose these ids (none = Off); the caller decides what to accept and applies it on the main thread. */
+    private val onWakeWords: (List<String>) -> Unit = {},
 ) {
     private val _status = MutableStateFlow<EspStatus>(EspStatus.Off)
     val status: StateFlow<EspStatus> = _status
@@ -335,7 +337,7 @@ class EspServer(
                 EspMsg.DEVICE_INFO_REQUEST -> write(espDeviceInfo(identity(), voiceFlags()))
                 EspMsg.LIST_ENTITIES_REQUEST -> write(espListDone())
                 EspMsg.CAPABILITIES_REQUEST -> write(espCapabilities(voiceFlags()))
-                EspMsg.VOICE_CONFIG_REQUEST -> write(espVoiceConfig(wakeWord()))
+                EspMsg.VOICE_CONFIG_REQUEST -> write(espVoiceConfig(wakeWords()))
                 EspMsg.SUBSCRIBE_VOICE -> {
                     val sub = decodeEspSubscribe(payload)
                     wantsWakeAudio = sub.subscribe && (sub.flags and 8) != 0
@@ -355,7 +357,7 @@ class EspServer(
                         r.events.trySend(e)
                     }
                 }
-                EspMsg.VOICE_SET_CONFIG -> log("Ignoring wake word configuration from HA")
+                EspMsg.VOICE_SET_CONFIG -> onWakeWords(decodeEspSetConfig(payload))
                 else -> Unit // states, logs, services...: nothing here to answer, and never a reason to disconnect
             }
             return true

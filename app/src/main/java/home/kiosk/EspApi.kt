@@ -266,13 +266,24 @@ fun espDeviceInfo(id: EspIdentity, flags: Long = VOICE_FLAGS) = EspFrames.encode
 fun espCapabilities(flags: Long = VOICE_FLAGS) = EspFrames.encode(EspMsg.CAPABILITIES_RESPONSE,
     ProtoWriter().message(2, ProtoWriter().uint(1, flags).toByteArray()).toByteArray())
 
-/** The tablet's one wake word, or none (empty lists). */
-fun espVoiceConfig(wake: EspWakeWord?): ByteArray {
+/** The wake words HA's picker offers ([available]) and which one listens ([active], or null when the wake word is Off). */
+data class EspVoiceConfig(val available: List<EspWakeWord>, val active: String?)
+
+/** What the picker offers: the bundled words plus the downloaded one if it's selected ([current]/[currentLabel]); active is [current] if offered. */
+fun espOfferedWords(bundled: List<Pair<String, String>>, current: String, currentLabel: String): EspVoiceConfig {
+    val available = bundled.map { EspWakeWord(it.first, it.second) } +
+        listOfNotNull(EspWakeWord(current, currentLabel).takeIf { current.isNotEmpty() && currentLabel.isNotEmpty() && bundled.none { b -> b.first == current } })
+    return EspVoiceConfig(available, current.takeIf { id -> available.any { it.id == id } })
+}
+
+/** What HA's SET_CONFIG means for the tablet: the id to listen for, "" for Off, or null to ignore it (none of the ids is offered). */
+fun espWakeChoice(ids: List<String>, offered: List<EspWakeWord>): String? =
+    if (ids.isEmpty()) "" else ids.firstOrNull { id -> offered.any { it.id == id } }
+
+fun espVoiceConfig(config: EspVoiceConfig): ByteArray {
     val w = ProtoWriter()
-    if (wake != null) {
-        w.message(1, ProtoWriter().string(1, wake.id).string(2, wake.phrase).message(3, "en".toByteArray()).toByteArray())
-        w.message(2, wake.id.toByteArray())
-    }
+    for (a in config.available) w.message(1, ProtoWriter().string(1, a.id).string(2, a.phrase).message(3, "en".toByteArray()).toByteArray())
+    config.active?.let { w.message(2, it.toByteArray()) }
     return EspFrames.encode(EspMsg.VOICE_CONFIG_RESPONSE, w.uint(3, 1).toByteArray())
 }
 
@@ -354,6 +365,14 @@ fun decodeEspTimerEvent(payload: ByteArray): EspTimerEvent {
         else -> false
     } }
     return EspTimerEvent(type, id, name, total, left, active)
+}
+
+/** SET_CONFIG (123): the wake word ids HA's picker chose; none means Off. */
+fun decodeEspSetConfig(payload: ByteArray): List<String> {
+    val ids = ArrayList<String>()
+    val r = ProtoReader(payload)
+    r.fields { f, w -> if (f == 1 && w == 2) { ids += r.string(); true } else false }
+    return ids
 }
 
 fun decodeEspHello(payload: ByteArray): EspHello {
