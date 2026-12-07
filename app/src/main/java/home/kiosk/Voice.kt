@@ -527,6 +527,7 @@ class Voice(
         val mic = quick ?: openMic()
         if (mic == null) { fail("Microphone unavailable."); return "" }
         var run: EspServer.EspRun? = null
+        var replied = false
         try {
             // Socket writes can't happen on the main thread.
             val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase, wake, conversation) }
@@ -591,6 +592,7 @@ class Voice(
                         if (withTimeoutOrNull(PLAY_MS) { play(espReplyUrl(url, baseUrl)) } == null) Log.w(TAG, "tts playback timed out")
                     }
                     withContext(Dispatchers.IO) { r.replyFinished() }
+                    replied = true
                     // With speak-early the final answer may still be arriving: wait briefly for what a follow-up needs.
                     if (settings.followUps) withTimeoutOrNull(3_000) { _state.first { it == null || it.intentDone || it.phase == VoicePhase.ERROR } }
                     val end = _state.value
@@ -607,7 +609,8 @@ class Voice(
         } finally {
             runCatching { mic.release() } // also covers stop() mid-turn; releasing twice is harmless
             // A cancelled turn still tells HA to stop; a run HA already ended, or a newer one, is left alone.
-            withContext(NonCancellable + Dispatchers.IO) { run?.cancel() }
+            // For one HA already ended (the user cut the reply off) HA still waits to hear the reply finished.
+            withContext(NonCancellable + Dispatchers.IO) { run?.let { if (it.ended && !replied) it.replyFinished() }; run?.cancel() }
         }
     }
 
