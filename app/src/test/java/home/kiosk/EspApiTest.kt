@@ -44,6 +44,11 @@ class EspApiTest {
         same(EspGolden.TABLET_REPLY_FINISHED, espAnnounceFinished())
     }
 
+    @Test fun aFollowUpStartCarriesTheConversationId() {
+        same(EspGolden.TABLET_VOICE_START_FOLLOW_UP, espVoiceStart(null, null, "01JCONV"))
+        same(EspGolden.TABLET_START_TAP, espVoiceStart(null, null, null)) // fresh turns are unchanged
+    }
+
     @Test fun keyProvisioningMessagesMatchTheLibrary() {
         assertEquals(EspMsg.NOISE_SET_KEY, 124)
         same(EspGolden.TABLET_DISCONNECT_REQ, espDisconnectRequest())
