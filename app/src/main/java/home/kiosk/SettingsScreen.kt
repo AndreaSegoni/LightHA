@@ -574,6 +574,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     Text("Sends the second before the wake word to Home Assistant so it can confirm it. Needs Next-generation voice (Labs) and a wake word it supports; otherwise nothing changes.", color = TextDim, fontSize = 13.sp)
                     Toggle("Show a mute switch in Home Assistant", settings.espMuteSwitch) { settings.espMuteSwitch = it }
                     Text("Adds a Mute switch to the tablet's device page. While it's on, the wake word is paused, like the switch on the Voice Preview Edition.", color = TextDim, fontSize = 13.sp)
+                    Toggle("Play media from Home Assistant", settings.espMediaPlayer) { settings.espMediaPlayer = it }
+                    Text("Adds a media player for this tablet in Home Assistant, so automations, text-to-speech and Music Assistant can play on it.", color = TextDim, fontSize = 13.sp)
                     Text(when (val s = espStatus) {
                         EspStatus.Off, EspStatus.Waiting -> "Waiting for Home Assistant"
                         is EspStatus.Connected -> "Connected to Home Assistant"

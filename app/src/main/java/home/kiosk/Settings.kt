@@ -111,6 +111,8 @@ class Settings(private val prefs: SharedPreferences) {
     var espWakeVerify by bool("esp_wake_verify", false)
     /** Offer HA a Mute switch on the satellite's device page; it is [wakePaused]. */
     var espMuteSwitch by bool("esp_mute_switch", false)
+    /** Offer HA a media player for this tablet (see [TabletPlayer]). */
+    var espMediaPlayer by bool("esp_media_player", false)
     /** The satellite's Noise encryption key as base64: HA hands it over by itself when it adds the tablet. Empty = not encrypted yet. Only "Reset encryption" clears it, turning the satellite off doesn't. */
     var espNoiseKey by string("esp_noise_key", "")
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */

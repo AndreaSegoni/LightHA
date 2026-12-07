@@ -32,6 +32,9 @@ class EspServerTest {
     private val wakeSets = LinkedBlockingQueue<List<String>>()
     @Volatile private var muteSwitch = false
     @Volatile private var paused = false
+    @Volatile private var playerOn = false
+    @Volatile private var playerStatus = EspPlayerStatus(EspPlayer.IDLE, 0.5f, false)
+    private val playerCommands = LinkedBlockingQueue<EspPlayerCommand>()
     private val psk = EspGolden.bytes(EspGolden.NOISE_PSK)
 
     @Before fun setUp() {
@@ -39,7 +42,8 @@ class EspServerTest {
             noiseKey = { stored }, saveNoiseKey = { stored = it }, keyChanged = { keyChanges++ },
             voiceFlags = { flags }, onAnnounce = { a, reply -> announces.put(a to reply) }, onTimer = { timers.put(it) },
             onWakeWords = { wakeSets.put(it) },
-            muteSwitch = { muteSwitch }, muted = { paused }, onMute = { paused = it })
+            muteSwitch = { muteSwitch }, muted = { paused }, onMute = { paused = it },
+            mediaPlayer = { playerOn }, playerState = { playerStatus }, onPlayerCommand = { playerCommands.put(it) })
         server.start()
     }
 
@@ -280,6 +284,59 @@ class EspServerTest {
         s.send(EspGolden.HA_PING) // barrier
         s.expect(EspGolden.TABLET_HELLO, EspGolden.TABLET_PONG)
         assertFalse(paused)
+    }
+
+    @Test fun theMediaPlayerIsListedAfterTheMuteSwitchAndOnlyWhenOn() {
+        val s = connect()
+        s.send(EspGolden.HA_HELLO, EspGolden.HA_LIST_ENTITIES)
+        s.expect(EspGolden.TABLET_HELLO, EspGolden.TABLET_LIST_DONE)
+        playerOn = true
+        s.send(EspGolden.HA_LIST_ENTITIES)
+        s.expect(EspGolden.TABLET_LIST_PLAYER, EspGolden.TABLET_LIST_DONE)
+        muteSwitch = true
+        s.send(EspGolden.HA_LIST_ENTITIES)
+        s.expect(EspGolden.TABLET_LIST_MUTE, EspGolden.TABLET_LIST_PLAYER, EspGolden.TABLET_LIST_DONE)
+    }
+
+    @Test fun subscribingToStatesReturnsEveryListedEntitysState() {
+        playerOn = true
+        muteSwitch = true
+        playerStatus = EspPlayerStatus(EspPlayer.PAUSED, 0.5f, true)
+        val s = connect()
+        s.send(EspGolden.HA_HELLO, EspGolden.HA_SUBSCRIBE_STATES)
+        s.expect(EspGolden.TABLET_HELLO, EspGolden.TABLET_MUTE_OFF, EspGolden.TABLET_PLAYER_PAUSED_MUTED)
+    }
+
+    @Test fun playerStatesArePushedOnlyToThoseWhoSubscribed() {
+        playerOn = true
+        val s = connect()
+        s.send(EspGolden.HA_HELLO, EspGolden.HA_SUBSCRIBE_STATES)
+        s.expect(EspGolden.TABLET_HELLO, EspGolden.TABLET_PLAYER_IDLE)
+        val other = connect()
+        other.send(EspGolden.HA_HELLO)
+        other.expect(EspGolden.TABLET_HELLO)
+        playerStatus = EspPlayerStatus(EspPlayer.PLAYING, 0.5f, false)
+        server.pushPlayer()
+        s.expect(EspGolden.TABLET_PLAYER_PLAYING)
+        playerStatus = EspPlayerStatus(EspPlayer.ANNOUNCING, 0.5f, false)
+        server.pushPlayer()
+        s.expect(EspGolden.TABLET_PLAYER_ANNOUNCING)
+        other.send(EspGolden.HA_PING) // barrier: nothing was queued for it
+        other.expect(EspGolden.TABLET_PONG)
+    }
+
+    @Test fun playerCommandsAreHandedOverOnlyWhileThePlayerIsOn() {
+        val s = connect()
+        s.send(EspGolden.HA_HELLO, EspGolden.HA_PLAYER_PAUSE)
+        s.send(EspGolden.HA_PING) // barrier
+        s.expect(EspGolden.TABLET_HELLO, EspGolden.TABLET_PONG)
+        assertNull(playerCommands.poll())
+        playerOn = true
+        s.send(EspGolden.HA_PLAYER_ENQUEUE_URL, EspGolden.HA_PLAYER_VOLUME_30)
+        val enqueue = playerCommands.poll(5, TimeUnit.SECONDS)!!
+        assertEquals(EspPlayer.ENQUEUE, enqueue.command)
+        assertEquals("http://192.168.1.10:8123/local/song.mp3", enqueue.mediaUrl)
+        assertEquals(0.3f, playerCommands.poll(5, TimeUnit.SECONDS)!!.volume)
     }
 
     /** Home Assistant's side of an encrypted connection, built from the same Noise code. */

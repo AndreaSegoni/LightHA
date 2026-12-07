@@ -53,6 +53,12 @@ class EspServer(
     private val muted: () -> Boolean = { false },
     /** HA turned the Mute switch on or off; the caller applies it on the main thread. */
     private val onMute: (Boolean) -> Unit = {},
+    /** Whether to list the media player, read on each request. */
+    private val mediaPlayer: () -> Boolean = { false },
+    /** The media player's state right now. */
+    private val playerState: () -> EspPlayerStatus = { EspPlayerStatus(EspPlayer.IDLE, 0f, false) },
+    /** HA sent the media player a command; the caller carries it out on the main thread. */
+    private val onPlayerCommand: (EspPlayerCommand) -> Unit = {},
 ) {
     private val _status = MutableStateFlow<EspStatus>(EspStatus.Off)
     val status: StateFlow<EspStatus> = _status
@@ -108,10 +114,15 @@ class EspServer(
      * Writes to sockets: call it off the main thread.
      */
     fun pushMute(on: Boolean = muted()) {
-        if (!muteSwitch()) return
-        val frame = espMuteState(on)
-        synchronized(lock) { conns.filter { it.wantsStates } }.forEach { it.write(frame) }
+        if (muteSwitch()) push(espMuteState(on))
     }
+
+    /** Sends the media player's state the same way (a no-op while it is off). */
+    fun pushPlayer() {
+        if (mediaPlayer()) push(espPlayerState(playerState()))
+    }
+
+    private fun push(frame: ByteArray) = synchronized(lock) { conns.filter { it.wantsStates } }.forEach { it.write(frame) }
 
     private fun accept(ss: ServerSocket) {
         while (!ss.isClosed) {
@@ -355,11 +366,17 @@ class EspServer(
                 EspMsg.DEVICE_INFO_REQUEST -> write(espDeviceInfo(identity(), voiceFlags()))
                 EspMsg.LIST_ENTITIES_REQUEST -> {
                     if (muteSwitch()) write(espListMute())
+                    if (mediaPlayer()) write(espListPlayer())
                     write(espListDone())
                 }
                 EspMsg.SUBSCRIBE_STATES -> {
                     wantsStates = true
                     if (muteSwitch()) write(espMuteState(muted()))
+                    if (mediaPlayer()) write(espPlayerState(playerState()))
+                }
+                EspMsg.PLAYER_COMMAND -> {
+                    val c = decodeEspPlayerCommand(payload)
+                    if (c.key == ESP_KEY_PLAYER && mediaPlayer()) onPlayerCommand(c)
                 }
                 EspMsg.SWITCH_COMMAND -> {
                     val c = decodeEspSwitchCommand(payload)

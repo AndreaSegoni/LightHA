@@ -87,6 +87,32 @@ class EspApiTest {
         same(EspGolden.TABLET_MUTE_OFF, espMuteState(false))
     }
 
+    @Test fun theMediaPlayerMatchesTheLibrary() {
+        same(EspGolden.TABLET_LIST_PLAYER, espListPlayer())
+        same(EspGolden.TABLET_PLAYER_IDLE, espPlayerState(EspPlayerStatus(EspPlayer.IDLE, 0.5f, false)))
+        same(EspGolden.TABLET_PLAYER_PLAYING, espPlayerState(EspPlayerStatus(EspPlayer.PLAYING, 0.5f, false)))
+        same(EspGolden.TABLET_PLAYER_PAUSED_MUTED, espPlayerState(EspPlayerStatus(EspPlayer.PAUSED, 0.5f, true)))
+        same(EspGolden.TABLET_PLAYER_ANNOUNCING, espPlayerState(EspPlayerStatus(EspPlayer.ANNOUNCING, 0.5f, false)))
+    }
+
+    private fun player(hex: String) = frame(hex).also { assertEquals(EspMsg.PLAYER_COMMAND, it.first) }.let { decodeEspPlayerCommand(it.second) }
+
+    @Test fun mediaPlayerCommandsDecode() {
+        val url = "http://192.168.1.10:8123/api/tts_proxy/abc123.mp3"
+        assertEquals(EspPlayerCommand(1002, null, null, url, false), player(EspGolden.HA_PLAYER_PLAY_URL))
+        assertEquals(EspPlayerCommand(1002, EspPlayer.ENQUEUE, null, "http://192.168.1.10:8123/local/song.mp3", false), player(EspGolden.HA_PLAYER_ENQUEUE_URL))
+        assertEquals(EspPlayerCommand(1002, null, null, url, true), player(EspGolden.HA_PLAYER_ANNOUNCE_URL))
+        // PLAY (0) is has_command with no value.
+        assertEquals(EspPlayerCommand(1002, EspPlayer.PLAY, null, null, false), player(EspGolden.HA_PLAYER_PLAY))
+        assertEquals(EspPlayer.PAUSE, player(EspGolden.HA_PLAYER_PAUSE).command)
+        assertEquals(EspPlayer.STOP, player(EspGolden.HA_PLAYER_STOP).command)
+        assertEquals(EspPlayer.MUTE, player(EspGolden.HA_PLAYER_MUTE).command)
+        assertEquals(EspPlayer.UNMUTE, player(EspGolden.HA_PLAYER_UNMUTE).command)
+        assertEquals(EspPlayer.VOLUME_UP, player(EspGolden.HA_PLAYER_VOLUME_UP).command)
+        assertEquals(EspPlayer.VOLUME_DOWN, player(EspGolden.HA_PLAYER_VOLUME_DOWN).command)
+        assertEquals(EspPlayerCommand(1002, null, 0.3f, null, false), player(EspGolden.HA_PLAYER_VOLUME_30))
+    }
+
     @Test fun switchCommandsDecode() {
         assertEquals(EspMsg.SWITCH_COMMAND, frame(EspGolden.HA_SWITCH_MUTE_ON).first)
         assertEquals(EspSwitchCommand(1001, true), decodeEspSwitchCommand(frame(EspGolden.HA_SWITCH_MUTE_ON).second))

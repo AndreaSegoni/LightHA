@@ -132,8 +132,14 @@ class MainActivity : ComponentActivity() {
         muteSwitch = { settings.espMuteSwitch },
         muted = { settings.wakePaused },
         onMute = { on -> lifecycleScope.launch { settings.wakePaused = on } },
+        mediaPlayer = { settings.espMediaPlayer },
+        playerState = { player.status() },
+        onPlayerCommand = { c -> lifecycleScope.launch { player.command(c, settings.haUrl) } },
     )
     private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
+
+    /** HA's media player for this tablet; built when first needed. Its state changes go to HA off the main thread. */
+    private val player by lazy { TabletPlayer(this, { Log.i("TabletPlayer", it) }) { lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } } }
 
     /** What HA's wake word picker shows: the bundled words, the downloaded one if chosen, and the active one. */
     private fun espWakeWords() = espOfferedWords(WAKE_WORDS, settings.wakeWord, settings.wakeWordLabel)
@@ -198,6 +204,14 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { settings.wakePaused }.drop(1).collect { withContext(Dispatchers.IO) { esp.pushMute() } } }
         // The entities offered changed: HA only lists them when it connects.
         lifecycleScope.launch { snapshotFlow { settings.espMuteSwitch }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
+        lifecycleScope.launch {
+            snapshotFlow { settings.espMediaPlayer }.drop(1).collect { on ->
+                if (!on) player.stop()
+                withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() }
+            }
+        }
+        // With the satellite off HA can no longer stop what it started.
+        lifecycleScope.launch { snapshotFlow { settings.espSatellite }.drop(1).collect { on -> if (!on && settings.espMediaPlayer) player.stop() } }
         // HA's wake word picker only reads the tablet's word when it connects, so a change made here has it reconnect (one HA made itself doesn't).
         lifecycleScope.launch {
             snapshotFlow { settings.wakeWord }.drop(1).collect { id ->
@@ -365,6 +379,7 @@ class MainActivity : ComponentActivity() {
         SatelliteService.stop(this) // the server stops below, so there's nothing left to keep alive; onStart brings it back after a recreate
         stopTimer()
         wake?.stop()
+        if (settings.espMediaPlayer) player.stop()
         mdns.unregister()
         esp.stop()
         intercom?.apply(call = false, receive = false)
@@ -569,7 +584,10 @@ class MainActivity : ComponentActivity() {
     private fun reportVolume() = report(Sensor("volume_music", "Volume music", (getSystemService(AUDIO_SERVICE) as AudioManager).getStreamVolume(AudioManager.STREAM_MUSIC)))
 
     private val volume = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = reportVolume()
+        override fun onReceive(context: Context, intent: Intent) {
+            reportVolume()
+            if (settings.espMediaPlayer) lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } // HA shows the same volume
+        }
     }
 
     /**

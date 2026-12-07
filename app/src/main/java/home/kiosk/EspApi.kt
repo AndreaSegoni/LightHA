@@ -132,6 +132,9 @@ object EspMsg {
     const val SUBSCRIBE_STATES = 20
     const val SWITCH_STATE = 26
     const val SWITCH_COMMAND = 33
+    const val LIST_PLAYER = 63
+    const val PLAYER_STATE = 64
+    const val PLAYER_COMMAND = 65
     const val SUBSCRIBE_VOICE = 89
     const val VOICE_REQUEST = 90
     const val VOICE_RESPONSE = 91
@@ -275,6 +278,22 @@ fun espListMute() = EspFrames.encode(EspMsg.LIST_SWITCH,
 
 fun espMuteState(on: Boolean) = EspFrames.encode(EspMsg.SWITCH_STATE, ProtoWriter().fixed32(1, ESP_KEY_MUTE).bool(2, on).toByteArray())
 
+/** MediaPlayerEntityFeature: pause 1, volume set 4, volume mute 8, volume step 1024, play media 512, stop 4096, play 16384, announce 1048576. */
+private const val PLAYER_FEATURES = 1070605L
+
+/**
+ * The media player. No supported_formats: HA then hands over the media URL as it is (no ffmpeg proxy), and
+ * the tablet's MediaPlayer plays what it can.
+ */
+fun espListPlayer() = EspFrames.encode(EspMsg.LIST_PLAYER,
+    ProtoWriter().string(1, "media_player").fixed32(2, ESP_KEY_PLAYER).string(3, "Media player").bool(8, true).uint(11, PLAYER_FEATURES).toByteArray())
+
+/** What the player is doing ([state] is one of [EspPlayer]'s), at [volume] 0..1 and [muted]. */
+data class EspPlayerStatus(val state: Int, val volume: Float, val muted: Boolean)
+
+fun espPlayerState(s: EspPlayerStatus) = EspFrames.encode(EspMsg.PLAYER_STATE,
+    ProtoWriter().fixed32(1, ESP_KEY_PLAYER).uint(2, s.state.toLong()).float(3, s.volume).bool(4, s.muted).toByteArray())
+
 /** VOICE_ASSISTANT (1) | API_AUDIO (4): audio travels over this connection, not UDP. */
 private const val VOICE_FLAGS = 5L
 
@@ -392,6 +411,47 @@ fun decodeEspTimerEvent(payload: ByteArray): EspTimerEvent {
         else -> false
     } }
     return EspTimerEvent(type, id, name, total, left, active)
+}
+
+/** MediaPlayerState and MediaPlayerCommand values the tablet uses. */
+object EspPlayer {
+    const val IDLE = 1
+    const val PLAYING = 2
+    const val PAUSED = 3
+    const val ANNOUNCING = 4
+
+    const val PLAY = 0
+    const val PAUSE = 1
+    const val STOP = 2
+    const val MUTE = 3
+    const val UNMUTE = 4
+    const val VOLUME_UP = 6
+    const val VOLUME_DOWN = 7
+    const val ENQUEUE = 8
+}
+
+/**
+ * MediaPlayerCommandRequest: each part is null when HA left it out. HA sends the play command (0) as has_command with
+ * no value, so [command] is 0 then; [mediaUrl] with [EspPlayer.ENQUEUE] adds to the queue.
+ */
+data class EspPlayerCommand(val key: Int, val command: Int?, val volume: Float?, val mediaUrl: String?, val announcement: Boolean)
+
+fun decodeEspPlayerCommand(payload: ByteArray): EspPlayerCommand {
+    var key = 0; var hasCommand = false; var command = 0; var hasVolume = false; var volume = 0f
+    var hasUrl = false; var url = ""; var announcement = false
+    val r = ProtoReader(payload)
+    r.fields { f, w -> when {
+        f == 1 && w == 5 -> { key = r.fixed32(); true }
+        f == 2 && w == 0 -> { hasCommand = r.varint() != 0L; true }
+        f == 3 && w == 0 -> { command = r.varint().toInt(); true }
+        f == 4 && w == 0 -> { hasVolume = r.varint() != 0L; true }
+        f == 5 && w == 5 -> { volume = r.float(); true }
+        f == 6 && w == 0 -> { hasUrl = r.varint() != 0L; true }
+        f == 7 && w == 2 -> { url = r.string(); true }
+        f == 9 && w == 0 -> { announcement = r.varint() != 0L; true }
+        else -> false
+    } }
+    return EspPlayerCommand(key, command.takeIf { hasCommand }, volume.takeIf { hasVolume }, url.takeIf { hasUrl }, announcement)
 }
 
 /** SwitchCommandRequest: HA turns the entity with [key] on or off. */
