@@ -91,6 +91,8 @@ class Settings(private val prefs: SharedPreferences) {
     var speakEarly by bool("speak_early", false)
     /** When HA's answer asks something back (`continue_conversation`), listen again without the wake word. */
     var followUps by bool("follow_ups", false)
+    /** Pause other audio on the tablet while the mic is open and lower it while a reply plays; see [AudioFocus]. */
+    var duckOtherAudio by bool("duck_other_audio", false)
     /** Send the wake word phrase so HA answers on only one tablet when several hear it (`wake_word_phrase`). */
     var oneTabletAnswers by bool("one_tablet_answers", true)
     /** Let HA pause/resume the wake word with the Companion-style `command_wake_word_detection` notify command. */

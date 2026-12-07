@@ -20,6 +20,13 @@ import java.nio.ByteOrder
 /** Wake words bundled in assets/wakeword (id to spoken name). */
 val WAKE_WORDS = listOf("okay_nabu" to "Okay Nabu", "hey_jarvis" to "Hey Jarvis", "hey_mycroft" to "Hey Mycroft", "hey_luna" to "Hey Luna")
 
+/**
+ * Whether the wake word may hold the mic: not during a call, a paused or broken mic, or a turn that's still listening
+ * or playing. A [VoiceState.settled] turn is only a lingering bubble, so the next word can start at once.
+ */
+fun wakeAllowed(turn: VoiceState?, callActive: Boolean, paused: Boolean, micBroken: Boolean) =
+    !callActive && !paused && !micBroken && (turn == null || turn.settled)
+
 /** True while the tablet's mic is open for the wake word. */
 val wakeListening = MutableStateFlow(false)
 /** Why the wake word stopped on its own (null = fine). Shown in Settings. */
@@ -94,8 +101,10 @@ class WakeWordListener(
         running = true
         wakeError.value = null
         thread = Thread({
-            // A busy or flaky mic (still held for a moment after an Assist turn) is retried, not given up on.
-            while (running && listen(id, sensitivity) == Outcome.RETRY) runCatching { Thread.sleep(2_000) }
+            // A busy or flaky mic (still held for a moment after an Assist turn) is retried, not given up on: a few quick
+            // tries first, so the word works again right after an answer, then every 2 s.
+            var quick = FAST_RETRIES
+            while (running && listen(id, sensitivity) == Outcome.RETRY) runCatching { Thread.sleep(if (quick-- > 0) 250L else 2_000L) }
         }, "wake-word").apply { start() }
     }
 
@@ -166,5 +175,5 @@ class WakeWordListener(
         }
     }
 
-    companion object { private const val TAG = "WakeWord" }
+    companion object { private const val TAG = "WakeWord"; private const val FAST_RETRIES = 4 }
 }

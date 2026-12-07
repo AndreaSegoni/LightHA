@@ -532,6 +532,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     Choices(listOf(1 to "Low", 2 to "Medium", 3 to "High", 4 to "Max"), settings.noiseSuppression) { settings.noiseSuppression = it }
                     Text("Home Assistant filters steady noise like fans and hum. It doesn't remove voices. Turn it down if commands are misheard.", color = TextDim, fontSize = 13.sp)
                 }
+                Toggle("Quiet other audio while talking", settings.duckOtherAudio) { settings.duckOtherAudio = it }
+                Text("Pauses music and videos on this tablet while it listens, and lowers them while it answers.", color = TextDim, fontSize = 13.sp)
             }
 
             if (page == PAGE_VOICE) Group("Replies") {

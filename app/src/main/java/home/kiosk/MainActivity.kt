@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
-        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }).also { this.voice = it }
+        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }, audio = getSystemService(AUDIO_SERVICE) as? AudioManager).also { this.voice = it }
         // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
         if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
             settings.espSeed = java.util.UUID.randomUUID().toString()
@@ -193,8 +193,8 @@ class MainActivity : ComponentActivity() {
             voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) })
         }
         lifecycleScope.launch {
-            combine(voice.state, intercom.state, snapshotFlow { (settings.wakeWord to settings.wakeSensitivity).takeIf { !settings.micBroken && !settings.wakePaused } }) { turn, call, w ->
-                w.takeIf { turn == null && call == null }
+            combine(voice.state, intercom.state, snapshotFlow { Triple(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused to settings.micBroken) }) { turn, call, w ->
+                Pair(w.first, w.second).takeIf { wakeAllowed(turn, call != null, w.third.first, w.third.second) }
             }
                 .distinctUntilChanged()
                 .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first, w.second) }
@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             while (true) {
                 delay(5_000)
-                if (voice.state.value == null && intercom.state.value == null && settings.wakeWord.isNotEmpty() && !settings.micBroken && !settings.wakePaused) wake?.start(settings.wakeWord, settings.wakeSensitivity)
+                if (wakeAllowed(voice.state.value, intercom.state.value != null, settings.wakePaused, settings.micBroken) && settings.wakeWord.isNotEmpty()) wake?.start(settings.wakeWord, settings.wakeSensitivity)
             }
         }
         ha.start()
@@ -424,11 +424,15 @@ class MainActivity : ComponentActivity() {
     /** The finished timer on screen ("10:00:00 timer finished"); null when none is ringing. */
     private val timerAlert = MutableStateFlow<String?>(null)
     private var ringing: Job? = null
+    private var lastRing: Pair<String, Long>? = null
     /** Bumped to re-read [activeTimers] from HA. */
     private val timerRefresh = MutableStateFlow(0)
 
-    /** Wakes the screen and rings the alarm sound until Stop, or for two minutes. */
+    /** Wakes the screen and rings the alarm sound until Stop, or for two minutes. The same text twice within seconds rings once. */
     private fun ringTimer(message: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (!ringIsNew(lastRing, message, now)) return
+        lastRing = message to now
         wakeScreen()
         timerAlert.value = message
         ringing?.cancel()
