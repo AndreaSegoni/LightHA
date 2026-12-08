@@ -35,7 +35,7 @@ class EspApiTest {
         same(EspGolden.TABLET_PONG, espPong())
         same(EspGolden.TABLET_DISCONNECT_OK, espDisconnectOk())
         same(EspGolden.TABLET_CAPABILITIES, espCapabilities())
-        same(EspGolden.TABLET_VOICE_CONFIG, espVoiceConfig(wake))
+        same(EspGolden.TABLET_VOICE_CONFIG, espVoiceConfig(EspVoiceConfig(listOf(wake), "okay_nabu")))
         same(EspGolden.TABLET_START, espVoiceStart("Okay Nabu"))
         same(EspGolden.TABLET_START_TAP, espVoiceStart(null))
         same(EspGolden.TABLET_AUDIO, espAudio(ByteArray(8) { it.toByte() }, 8))
@@ -74,9 +74,77 @@ class EspApiTest {
     }
 
     @Test fun noWakeWordMeansEmptyListsAndMaxOne() {
-        val (type, payload) = EspFrameDecoder().feed(espVoiceConfig(null)).single()
+        val (type, payload) = EspFrameDecoder().feed(espVoiceConfig(EspVoiceConfig(emptyList(), null))).single()
         assertEquals(EspMsg.VOICE_CONFIG_RESPONSE, type)
         assertArrayEquals(byteArrayOf(0x18, 1), payload)
+    }
+
+    private val jarvis = EspWakeWord("hey_jarvis", "Hey Jarvis")
+
+    @Test fun theWakeWordPickerListMatchesTheLibrary() {
+        same(EspGolden.TABLET_VOICE_CONFIG_TWO, espVoiceConfig(EspVoiceConfig(listOf(wake, jarvis), "hey_jarvis")))
+        same(EspGolden.TABLET_VOICE_CONFIG_MUTED, espVoiceConfig(EspVoiceConfig(listOf(wake, jarvis), null)))
+    }
+
+    @Test fun theMuteSwitchMatchesTheLibrary() {
+        same(EspGolden.TABLET_LIST_MUTE, espListMute())
+        same(EspGolden.TABLET_MUTE_ON, espMuteState(true))
+        same(EspGolden.TABLET_MUTE_OFF, espMuteState(false))
+    }
+
+    @Test fun theMediaPlayerMatchesTheLibrary() {
+        same(EspGolden.TABLET_LIST_PLAYER, espListPlayer())
+        same(EspGolden.TABLET_PLAYER_IDLE, espPlayerState(EspPlayerStatus(EspPlayer.IDLE, 0.5f, false)))
+        same(EspGolden.TABLET_PLAYER_PLAYING, espPlayerState(EspPlayerStatus(EspPlayer.PLAYING, 0.5f, false)))
+        same(EspGolden.TABLET_PLAYER_PAUSED_MUTED, espPlayerState(EspPlayerStatus(EspPlayer.PAUSED, 0.5f, true)))
+        same(EspGolden.TABLET_PLAYER_ANNOUNCING, espPlayerState(EspPlayerStatus(EspPlayer.ANNOUNCING, 0.5f, false)))
+    }
+
+    private fun player(hex: String) = frame(hex).also { assertEquals(EspMsg.PLAYER_COMMAND, it.first) }.let { decodeEspPlayerCommand(it.second) }
+
+    @Test fun mediaPlayerCommandsDecode() {
+        val url = "http://192.168.1.10:8123/api/tts_proxy/abc123.mp3"
+        assertEquals(EspPlayerCommand(1002, null, null, url, false), player(EspGolden.HA_PLAYER_PLAY_URL))
+        assertEquals(EspPlayerCommand(1002, EspPlayer.ENQUEUE, null, "http://192.168.1.10:8123/local/song.mp3", false), player(EspGolden.HA_PLAYER_ENQUEUE_URL))
+        assertEquals(EspPlayerCommand(1002, null, null, url, true), player(EspGolden.HA_PLAYER_ANNOUNCE_URL))
+        // PLAY (0) is has_command with no value.
+        assertEquals(EspPlayerCommand(1002, EspPlayer.PLAY, null, null, false), player(EspGolden.HA_PLAYER_PLAY))
+        assertEquals(EspPlayer.PAUSE, player(EspGolden.HA_PLAYER_PAUSE).command)
+        assertEquals(EspPlayer.STOP, player(EspGolden.HA_PLAYER_STOP).command)
+        assertEquals(EspPlayer.MUTE, player(EspGolden.HA_PLAYER_MUTE).command)
+        assertEquals(EspPlayer.UNMUTE, player(EspGolden.HA_PLAYER_UNMUTE).command)
+        assertEquals(EspPlayer.VOLUME_UP, player(EspGolden.HA_PLAYER_VOLUME_UP).command)
+        assertEquals(EspPlayer.VOLUME_DOWN, player(EspGolden.HA_PLAYER_VOLUME_DOWN).command)
+        assertEquals(EspPlayerCommand(1002, null, 0.3f, null, false), player(EspGolden.HA_PLAYER_VOLUME_30))
+    }
+
+    @Test fun switchCommandsDecode() {
+        assertEquals(EspMsg.SWITCH_COMMAND, frame(EspGolden.HA_SWITCH_MUTE_ON).first)
+        assertEquals(EspSwitchCommand(1001, true), decodeEspSwitchCommand(frame(EspGolden.HA_SWITCH_MUTE_ON).second))
+        assertEquals(EspSwitchCommand(1001, false), decodeEspSwitchCommand(frame(EspGolden.HA_SWITCH_MUTE_OFF).second))
+        assertThrows(EspProtocolException::class.java) { decodeEspSwitchCommand(byteArrayOf(0x0d, 1, 2)) } // key cut short
+    }
+
+    @Test fun setConfigurationDecodes() {
+        assertEquals(EspMsg.VOICE_SET_CONFIG, frame(EspGolden.HA_SET_CONFIG_JARVIS).first)
+        assertEquals(listOf("okay_nabu"), decodeEspSetConfig(frame(EspGolden.HA_SET_CONFIG).second))
+        assertEquals(listOf("hey_jarvis"), decodeEspSetConfig(frame(EspGolden.HA_SET_CONFIG_JARVIS).second))
+        assertEquals(emptyList<String>(), decodeEspSetConfig(frame(EspGolden.HA_SET_CONFIG_NONE).second))
+    }
+
+    @Test fun offeredWordsAreTheBundledOnesPlusTheChosenDownloadedOne() {
+        val bundled = listOf("okay_nabu" to "Okay Nabu", "hey_jarvis" to "Hey Jarvis")
+        assertEquals(EspVoiceConfig(listOf(wake, jarvis), "hey_jarvis"), espOfferedWords(bundled, "hey_jarvis", ""))
+        assertEquals(EspVoiceConfig(listOf(wake, jarvis), null), espOfferedWords(bundled, "", ""))
+        val extra = EspWakeWord("catalog:computer", "Computer")
+        assertEquals(EspVoiceConfig(listOf(wake, jarvis, extra), "catalog:computer"), espOfferedWords(bundled, "catalog:computer", "Computer"))
+    }
+
+    @Test fun aSetConfigurationPicksTheFirstWordTheTabletHas() {
+        val offered = listOf(wake, jarvis)
+        assertEquals("hey_jarvis", espWakeChoice(listOf("nope", "hey_jarvis", "okay_nabu"), offered))
+        assertEquals("", espWakeChoice(emptyList(), offered)) // Off
+        assertNull(espWakeChoice(listOf("nope"), offered))
     }
 
     @Test fun haRequestsDecode() {
