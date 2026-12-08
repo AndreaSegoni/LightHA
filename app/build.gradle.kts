@@ -17,7 +17,7 @@ android {
     ndkVersion = "29.0.14206865" // wake word engine (src/main/cpp)
 
     defaultConfig {
-        applicationId = "home.kiosk"
+        applicationId = "home.kiosk.casa" // own id: installs next to the original LightHA
         minSdk = 21
         targetSdk = 34
         versionCode = 30

@@ -120,7 +120,7 @@ fun EntityRow(
                 onCheckedChange = { defaultTap?.invoke() },
                 colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = CardBg, uncheckedTrackColor = Chip, uncheckedBorderColor = Chip, uncheckedThumbColor = TextDim),
             )
-            kind == Kind.THERMOSTAT -> Stepper(nudgedTarget(e, false), nudgedTarget(e, true)) { t ->
+            kind == Kind.THERMOSTAT && e.state != "off" -> Stepper(nudgedTarget(e, false), nudgedTarget(e, true)) { t ->
                 call("climate", "set_temperature", listOf(e.id), JSONObject().put("temperature", t))
             }
             kind == Kind.NUMBER -> Stepper(nudgedValue(e, false), nudgedValue(e, true)) { v ->

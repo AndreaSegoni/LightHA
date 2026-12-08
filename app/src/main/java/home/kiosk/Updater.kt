@@ -28,7 +28,7 @@ import javax.net.ssl.X509TrustManager
  * only possible with no accounts on the tablet); otherwise Android asks on screen.
  */
 object Updater {
-    private const val LATEST = "https://api.github.com/repos/TheDevRo/LightHA/releases/latest"
+    private const val LATEST = "https://api.github.com/repos/AndreaSegoni/LightHA/releases/latest"
 
     fun silent(ctx: Context) =
         (ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager).isDeviceOwnerApp(ctx.packageName)
