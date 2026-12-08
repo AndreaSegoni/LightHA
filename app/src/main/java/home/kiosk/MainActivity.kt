@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
-        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }).also { this.voice = it }
+        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }, audio = getSystemService(AUDIO_SERVICE) as? AudioManager).also { this.voice = it }
         // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
         if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
             settings.espSeed = java.util.UUID.randomUUID().toString()
@@ -235,23 +235,30 @@ class MainActivity : ComponentActivity() {
         }
 
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
-        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }) { pre, probability, cutoff ->
+        // With "Say stop" it also listens for that while a reply plays or a timer rings, and with "Interrupt replies
+        // with the wake word" for the wake word during a reply too: see listenGate.
+        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
+            if (timerAlert.value != null) stopTimer()
+            if (voice.state.value?.settled == false) voice.stop() // a reply being played; a lingering bubble has nothing to cut off
+        }) { pre, probability, cutoff ->
             wakeScreen()
             voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) })
         }
         lifecycleScope.launch {
-            combine(voice.state, intercom.state, snapshotFlow { (settings.wakeWord to settings.wakeSensitivity).takeIf { !settings.micBroken && !settings.wakePaused } }) { turn, call, w ->
-                w.takeIf { turn == null && call == null }
+            combine(voice.state, intercom.state, timerAlert, snapshotFlow { WakePrefs(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts) }) { turn, call, ring, p ->
+                val g = listenGate(turn, call != null, p.paused, p.micBroken, p.stopWord, p.wakeInterrupts, ring != null)
+                Triple(p.word, p.sensitivity, g).takeIf { g.wake || g.stop }
             }
                 .distinctUntilChanged()
-                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first, w.second) }
+                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first, w.second, w.third.wake, w.third.stop) }
         }
         // Watchdog: if the listener ever ends while no turn is running (a missed state change, an odd failure),
         // bring it back within a few seconds. start() is a no-op while it's healthy.
         lifecycleScope.launch {
             while (true) {
                 delay(5_000)
-                if (voice.state.value == null && intercom.state.value == null && settings.wakeWord.isNotEmpty() && !settings.micBroken && !settings.wakePaused) wake?.start(settings.wakeWord, settings.wakeSensitivity)
+                val g = listenGate(voice.state.value, intercom.state.value != null, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, timerAlert.value != null)
+                if (g.wake && settings.wakeWord.isNotEmpty() || g.stop) wake?.start(settings.wakeWord, settings.wakeSensitivity, g.wake, g.stop)
             }
         }
         ha.start()
@@ -472,11 +479,15 @@ class MainActivity : ComponentActivity() {
     /** The finished timer on screen ("10:00:00 timer finished"); null when none is ringing. */
     private val timerAlert = MutableStateFlow<String?>(null)
     private var ringing: Job? = null
+    private var lastRing: Pair<String, Long>? = null
     /** Bumped to re-read [activeTimers] from HA. */
     private val timerRefresh = MutableStateFlow(0)
 
-    /** Wakes the screen and rings the alarm sound until Stop, or for two minutes. */
+    /** Wakes the screen and rings the alarm sound until Stop, or for two minutes. The same text twice within seconds rings once. */
     private fun ringTimer(message: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (!ringIsNew(lastRing, message, now)) return
+        lastRing = message to now
         wakeScreen()
         timerAlert.value = message
         ringing?.cancel()

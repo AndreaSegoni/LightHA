@@ -150,15 +150,16 @@ class EspServer(
      * Asks HA to start a voice run, on the connection that subscribed most recently; null unless it's [ready]. A run
      * still going is cancelled first. [wakePhrase] is the wake word that started it, or null for a button press.
      * [verify] goes along only if HA subscribed asking for wake word audio ([EspRun.wakeAudio] says if it did).
+     * [conversationId] makes it a follow-up of that conversation.
      */
-    fun startRun(wakePhrase: String?, verify: EspWakeVerify? = null): EspRun? = synchronized(lock) {
+    fun startRun(wakePhrase: String?, verify: EspWakeVerify? = null, conversationId: String? = null): EspRun? = synchronized(lock) {
         val c = subscribers.lastOrNull() ?: return@synchronized null
         run?.cancel()
         val v = verify?.takeIf { c.wantsWakeAudio }
         val r = EspRun(c::write, v?.audio)
         run = r
         runConn = c
-        if (c.write(espVoiceStart(wakePhrase, v))) r else { run = null; runConn = null; null }
+        if (c.write(espVoiceStart(wakePhrase, v, conversationId))) r else { run = null; runConn = null; null }
     }
 
     /** One voice run: HA's [events] and the audio we send it. [wakeAudio] is the pre-roll HA asked for, to stream before the mic. */

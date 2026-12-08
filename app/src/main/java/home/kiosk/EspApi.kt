@@ -335,10 +335,10 @@ fun espVoiceConfig(config: EspVoiceConfig): ByteArray {
 
 /**
  * Asks HA to run a voice pipeline on audio we'll send. The audio_settings volume must be present: HA reads a
- * missing one as 0.0 and multiplies the mic audio by it.
+ * missing one as 0.0 and multiplies the mic audio by it. [conversationId] continues a conversation (a follow-up).
  */
-fun espVoiceStart(wakePhrase: String?, verify: EspWakeVerify? = null) = EspFrames.encode(EspMsg.VOICE_REQUEST,
-    ProtoWriter().bool(1, true).uint(3, 1) // USE_VAD
+fun espVoiceStart(wakePhrase: String?, verify: EspWakeVerify? = null, conversationId: String? = null) = EspFrames.encode(EspMsg.VOICE_REQUEST,
+    ProtoWriter().bool(1, true).also { if (conversationId != null) it.string(2, conversationId) }.uint(3, 1) // USE_VAD
         .message(4, ProtoWriter().float(3, 1f).toByteArray())
         .also { if (wakePhrase != null) it.string(5, wakePhrase) }
         .also { if (verify != null) it.string(6, verify.id).uint(7, verify.audio.size.toLong()).float(8, verify.probability).float(9, verify.cutoff) }
