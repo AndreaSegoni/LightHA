@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -40,6 +41,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import org.json.JSONObject
 
 
@@ -88,11 +91,17 @@ fun CameraCard(card: JSONObject, ctx: CardContext) {
     val tapId = card.optJSONObject("tap_action")?.optString("entity")?.takeIf { it.isNotEmpty() } ?: camId
     val tap = ctx.runner(tapAct(card, tapId), tapId) ?: { ctx.openMoreInfo(camId) }
     val ptz = card.optJSONArray("cameras")?.optJSONObject(index)?.optJSONObject("ptz")
+    var fullScreen by remember { mutableStateOf(false) }
+    if (fullScreen) CameraFullScreen(camId, name, ctx) { fullScreen = false }
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                .combinedClickable(onClick = tap, onLongClick = card.optJSONObject("hold_action")?.let { ctx.runner(holdAct(card, camId), camId) }),
+                .combinedClickable(
+                    onClick = tap,
+                    // No hold_action: a long press opens the camera full screen.
+                    onLongClick = card.optJSONObject("hold_action")?.let { ctx.runner(holdAct(card, camId), camId) } ?: { fullScreen = true },
+                ),
         ) {
             if (frame != null) Image(frame, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Icon(Icons.Rounded.Videocam, null, tint = TextDim, modifier = Modifier.align(Alignment.Center).size(40.dp))
@@ -136,5 +145,28 @@ private fun PtzPad(ptz: JSONObject, ctx: CardContext, modifier: Modifier) {
             run("right")?.let { RoundButton(Icons.Rounded.KeyboardArrowRight, bg, size = 36, onClick = it) } ?: Spacer(Modifier.size(36.dp))
         }
         run("down")?.let { RoundButton(Icons.Rounded.KeyboardArrowDown, bg, size = 36, onClick = it) }
+    }
+}
+
+/** Full-screen refresh: faster than the card, since only one camera is on screen. */
+const val FULL_SCREEN_REFRESH_MS = 1_000L
+
+/** One camera over the whole screen, fitted (not cropped). Any tap or back closes it. */
+@Composable
+fun CameraFullScreen(camId: String, name: String, ctx: CardContext, onClose: () -> Unit) {
+    val base = LocalSettings.current.haUrl
+    val picture by rememberUpdatedState(ctx.states[camId]?.attributes?.optString("entity_picture").orEmpty())
+    val frame = polled("full-$camId", FULL_SCREEN_REFRESH_MS) {
+        snapshotUrl(base, picture, System.currentTimeMillis())?.let { fetchImage(it, maxPx = 1600) }
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onClose)) {
+            if (frame != null) Image(frame, name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            else Icon(Icons.Rounded.Videocam, null, tint = TextDim, modifier = Modifier.align(Alignment.Center).size(56.dp))
+            Text(
+                name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.align(Alignment.TopStart).background(Color(0x88000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
     }
 }
