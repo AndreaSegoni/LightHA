@@ -552,6 +552,12 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Text("When Home Assistant asks you something back, the tablet listens again without the wake word.", color = TextDim, fontSize = 13.sp)
                 Toggle("Only one tablet answers", settings.oneTabletAnswers) { settings.oneTabletAnswers = it }
                 Text("If several tablets hear the wake word, only the first one responds.", color = TextDim, fontSize = 13.sp)
+                Toggle("Say \"stop\" to cut off a reply or a ringing timer", settings.stopWord) { settings.stopWord = it }
+                Text("Listens for the word stop only while the tablet is talking or a timer is ringing, as the Voice Preview Edition does.", color = TextDim, fontSize = 13.sp)
+                if (settings.wakeWord.isNotEmpty()) {
+                    Toggle("Interrupt replies with the wake word", settings.wakeInterrupts) { settings.wakeInterrupts = it }
+                    Text("Say the wake word while the tablet is talking to cut it off and ask something new. Turn off if the tablet's own voice sets it off.", color = TextDim, fontSize = 13.sp)
+                }
                 if (settings.wakeWord.isNotEmpty()) {
                     Toggle("Talk right after the wake word", settings.quickStart) { settings.quickStart = it }
                     Text("No chime: start your command straight after the wake word, in one breath.", color = TextDim, fontSize = 13.sp)

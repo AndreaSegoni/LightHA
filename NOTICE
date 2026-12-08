@@ -18,3 +18,7 @@ that model straight from the Tater-Wake-Words repository, under that repository'
   licensed Apache-2.0.
 
 - The Okay Nabu, Hey Jarvis and Hey Mycroft models: see the author fields in app/src/main/assets/wakeword/*.json.
+
+- app/src/main/assets/wakeword/stop.tflite and .json: the "stop" microWakeWord model by Kevin Ahrendt from ESPHome's
+  micro-wake-word-models (https://github.com/esphome/micro-wake-word-models, release `stop`, version 20241017.5),
+  unmodified, licensed Apache-2.0. It is not a selectable wake word; it only listens for "stop" when Say "stop" is on.

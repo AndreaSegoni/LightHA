@@ -188,23 +188,30 @@ class MainActivity : ComponentActivity() {
         }
 
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
-        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }) { pre, probability, cutoff ->
+        // With "Say stop" it also listens for that while a reply plays or a timer rings, and with "Interrupt replies
+        // with the wake word" for the wake word during a reply too: see listenGate.
+        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
+            if (timerAlert.value != null) stopTimer()
+            if (voice.state.value?.settled == false) voice.stop() // a reply being played; a lingering bubble has nothing to cut off
+        }) { pre, probability, cutoff ->
             wakeScreen()
             voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) })
         }
         lifecycleScope.launch {
-            combine(voice.state, intercom.state, snapshotFlow { Triple(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused to settings.micBroken) }) { turn, call, w ->
-                Pair(w.first, w.second).takeIf { wakeAllowed(turn, call != null, w.third.first, w.third.second) }
+            combine(voice.state, intercom.state, timerAlert, snapshotFlow { WakePrefs(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts) }) { turn, call, ring, p ->
+                val g = listenGate(turn, call != null, p.paused, p.micBroken, p.stopWord, p.wakeInterrupts, ring != null)
+                Triple(p.word, p.sensitivity, g).takeIf { g.wake || g.stop }
             }
                 .distinctUntilChanged()
-                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first, w.second) }
+                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first, w.second, w.third.wake, w.third.stop) }
         }
         // Watchdog: if the listener ever ends while no turn is running (a missed state change, an odd failure),
         // bring it back within a few seconds. start() is a no-op while it's healthy.
         lifecycleScope.launch {
             while (true) {
                 delay(5_000)
-                if (wakeAllowed(voice.state.value, intercom.state.value != null, settings.wakePaused, settings.micBroken) && settings.wakeWord.isNotEmpty()) wake?.start(settings.wakeWord, settings.wakeSensitivity)
+                val g = listenGate(voice.state.value, intercom.state.value != null, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, timerAlert.value != null)
+                if (g.wake && settings.wakeWord.isNotEmpty() || g.stop) wake?.start(settings.wakeWord, settings.wakeSensitivity, g.wake, g.stop)
             }
         }
         ha.start()

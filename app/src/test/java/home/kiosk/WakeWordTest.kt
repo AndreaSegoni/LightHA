@@ -21,6 +21,52 @@ class WakeWordTest {
         assertEquals(false, allowed(VoiceState(settled = true), broken = true))
     }
 
+    @Test fun stopModelAssetParses() {
+        val m = WakeModel.parse(STOP_MODEL, File("src/main/assets/wakeword/$STOP_MODEL.json").readText())
+        assert(m.cutoff in 0.5f..0.99f && m.stepMs > 0 && m.window > 0) { m }
+        assert(WakeCatalog.isTflite(File("src/main/assets/wakeword/$STOP_MODEL.tflite").readBytes()))
+        assert(WAKE_WORDS.none { it.first == STOP_MODEL }) // not a selectable wake word
+    }
+
+    @Test fun listenGateDecidesWhichEnginesRun() {
+        val idle: VoiceState? = null
+        val settled = VoiceState(phase = VoicePhase.DONE, settled = true)
+        val speaking = VoiceState(phase = VoicePhase.SPEAKING)
+        val listening = VoiceState(phase = VoicePhase.LISTENING)
+        val thinking = VoiceState(phase = VoicePhase.THINKING)
+        fun gate(turn: VoiceState?, stop: Boolean = false, interrupts: Boolean = false, ringing: Boolean = false,
+                 call: Boolean = false, paused: Boolean = false, broken: Boolean = false) =
+            listenGate(turn, call, paused, broken, stop, interrupts, ringing)
+        val wakeOnly = Listen(wake = true, stop = false)
+        val none = Listen(wake = false, stop = false)
+        // Both new toggles off: exactly the wake word's gating from wakeAllowed.
+        for (t in listOf(idle, settled, speaking, listening, thinking))
+            for (ringing in listOf(false, true)) assertEquals(if (wakeAllowed(t, false, false, false)) wakeOnly else none, gate(t, ringing = ringing))
+        // Stop word on.
+        assertEquals(Listen(true, false), gate(idle, stop = true))
+        assertEquals(Listen(true, true), gate(idle, stop = true, ringing = true))
+        assertEquals(Listen(true, true), gate(settled, stop = true, ringing = true))
+        assertEquals(Listen(false, true), gate(speaking, stop = true))
+        assertEquals(Listen(false, true), gate(speaking, stop = true, ringing = true))
+        assertEquals(none, gate(listening, stop = true, ringing = true)) // the turn holds the mic
+        assertEquals(none, gate(thinking, stop = true))
+        // Wake interrupts on.
+        assertEquals(Listen(true, false), gate(speaking, interrupts = true))
+        assertEquals(none, gate(listening, interrupts = true))
+        assertEquals(none, gate(thinking, interrupts = true))
+        assertEquals(wakeOnly, gate(settled, interrupts = true))
+        assertEquals(wakeOnly, gate(idle, interrupts = true))
+        // Both on.
+        assertEquals(Listen(true, true), gate(speaking, stop = true, interrupts = true))
+        assertEquals(Listen(true, true), gate(idle, stop = true, interrupts = true, ringing = true))
+        // A call, a pause or a broken mic silence everything.
+        for (t in listOf(idle, settled, speaking)) {
+            assertEquals(none, gate(t, stop = true, interrupts = true, ringing = true, call = true))
+            assertEquals(none, gate(t, stop = true, interrupts = true, ringing = true, paused = true))
+            assertEquals(none, gate(t, stop = true, interrupts = true, ringing = true, broken = true))
+        }
+    }
+
     @Test fun bundledManifestsParse() {
         WAKE_WORDS.forEach { (id, _) ->
             val m = WakeModel.parse(id, File("src/main/assets/wakeword/$id.json").readText())
