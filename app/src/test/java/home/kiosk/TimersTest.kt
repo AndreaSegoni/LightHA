@@ -44,6 +44,13 @@ class TimersTest {
         assertEquals("Pasta finished", named.ring)
     }
 
+    @Test fun theSameTimerRingingTwiceInAFewSecondsRingsOnce() {
+        assertEquals(true, ringIsNew(null, "Pasta finished", 1_000))
+        assertEquals(false, ringIsNew("Pasta finished" to 1_000L, "Pasta finished", 3_000)) // satellite event, then HA's push
+        assertEquals(true, ringIsNew("Pasta finished" to 1_000L, "Pasta finished", 6_000)) // a genuinely new ring
+        assertEquals(true, ringIsNew("Pasta finished" to 1_000L, "Eggs finished", 2_000))
+    }
+
     @Test fun clockFormats() {
         assertEquals("1:15", clock(75))
         assertEquals("0:05", clock(5))

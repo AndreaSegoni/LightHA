@@ -65,6 +65,13 @@ fun parseTimers(response: String, deviceId: String, now: Long): List<AssistTimer
         .sortedBy { it.left }
 }
 
+/**
+ * A finished timer can arrive twice (the satellite's FINISHED event and HA's push): false when [text] rang already
+ * within [windowMs] of [now], so it doesn't restart the alarm.
+ */
+fun ringIsNew(last: Pair<String, Long>?, text: String, now: Long, windowMs: Long = 5_000) =
+    last == null || last.first != text || now - last.second >= windowMs
+
 /** 75 → "1:15", 3725 → "1:02:05". */
 fun clock(seconds: Int) = (seconds / 3600).let { h ->
     val m = seconds / 60 % 60; val s = seconds % 60

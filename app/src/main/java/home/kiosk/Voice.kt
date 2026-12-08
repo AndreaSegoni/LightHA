@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.res.AssetManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -85,13 +86,15 @@ enum class VoicePhase { LISTENING, THINKING, SPEAKING, DONE, ERROR }
  * [quiet]: the turn ended with nothing to show (another tablet answered, or a follow-up got no speech).
  * The rest is bookkeeping for [voiceStep]: [streamUrl] the reply audio's address from run-start, [role] of the
  * chat message being streamed, [intentDone] once the final answer is in, [conversationId] and [continueConversation]
- * for follow-ups.
+ * for follow-ups. [settled]: the mic is released and playback is over, the bubble is only lingering, so the wake word may
+ * already take the mic back.
  */
 data class VoiceState(
     val phase: VoicePhase = VoicePhase.LISTENING, val heard: String = "", val reply: String = "",
     val handler: Int = -1, val ttsUrl: String? = null,
     val followUp: Boolean = false, val quiet: Boolean = false, val streamUrl: String? = null, val role: String = "",
     val intentDone: Boolean = false, val conversationId: String? = null, val continueConversation: Boolean = false,
+    val settled: Boolean = false,
 )
 
 /** A string field, or null when it's missing, empty or JSON null (org.json would give "null"). */
@@ -273,6 +276,38 @@ class VoiceGate(private val dropDb: Float = 12f) {
 }
 
 /**
+ * Audio focus for [Settings.duckOtherAudio]: other apps' music and video pause (GAIN_TRANSIENT) while the mic is open
+ * and lower (MAY_DUCK) while a reply plays. [take] again with the other gain switches; [release] gives it all back.
+ */
+@Suppress("DEPRECATION") // the stream-based calls below API 26
+class AudioFocus(private val audio: AudioManager?) {
+    private val listener = AudioManager.OnAudioFocusChangeListener { }
+    private var held = 0
+    private var request: AudioFocusRequest? = null
+
+    fun take(gain: Int) {
+        val am = audio ?: return
+        if (held == gain) return
+        if (Build.VERSION.SDK_INT >= 26) {
+            // The same listener replaces the previous request, so no gap where the other audio comes back.
+            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            val r = AudioFocusRequest.Builder(gain).setAudioAttributes(attrs).setOnAudioFocusChangeListener(listener).build()
+            if (am.requestAudioFocus(r) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { request = r; held = gain }
+        } else if (am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, gain) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) held = gain
+    }
+
+    /** No-op when nothing is held, so it's safe on every exit path. */
+    fun release() {
+        val am = audio ?: return
+        if (held == 0) return
+        if (Build.VERSION.SDK_INT >= 26) request?.let { am.abandonAudioFocusRequest(it) }
+        else am.abandonAudioFocus(listener)
+        request = null
+        held = 0
+    }
+}
+
+/**
  * Push-to-talk Assist: streams the mic to an HA pipeline over the existing WebSocket, shows what was heard and the
  * answer, and plays the spoken reply. HA's own voice detection decides when you've stopped talking, unless
  * finished speaking detection is Relaxed or Aggressive: then the tablet decides, with ESPHome's microVAD model.
@@ -280,6 +315,7 @@ class VoiceGate(private val dropDb: Float = 12f) {
 class Voice(
     private val ha: HaClient, private val baseUrl: String, private val scope: CoroutineScope, private val settings: Settings,
     private val assets: AssetManager, private val chime: () -> Unit, private val esp: () -> EspServer? = { null },
+    audio: AudioManager? = null,
 ) {
     private val _state = MutableStateFlow<VoiceState?>(null)
     /** null = nothing on screen. */
@@ -289,6 +325,12 @@ class Voice(
     val level: StateFlow<Float> = _level
     private var job: Job? = null
     private val http = OkHttpClient()
+    private val focus = AudioFocus(audio)
+    /** Quiet other audio ([Settings.duckOtherAudio]): [gain] is AudioManager.AUDIOFOCUS_GAIN_TRANSIENT or ..._MAY_DUCK. */
+    private fun duck(gain: Int) { if (settings.duckOtherAudio) focus.take(gain) }
+
+    /** The turn's audio is over: other audio resumes and the lingering bubble no longer blocks the wake word. */
+    private fun settle() { focus.release(); _state.update { it?.copy(settled = true) } }
     /** Spoken messages (HA's `TTS` push, satellite announcements) that arrived during a turn, played when it ends. */
     private val queue = ArrayDeque<Queued>()
 
@@ -318,12 +360,14 @@ class Voice(
             var conversation: String? = null // only follow-ups continue a conversation; a fresh turn is stateless
             var followUps = 0
             val sat = esp() // a ready ESPHome satellite connection takes this turn; otherwise the WebSocket does
+            try {
             while (true) {
-                val ok = runCatching { withTimeoutOrNull(TURN_MS) { if (sat != null) espTurn(sat, wakePhrase, wake) else turn(pipeline, wakePhrase.takeIf { followUps == 0 }, conversation) } }
+                val ok = runCatching { withTimeoutOrNull(TURN_MS) { if (sat != null) espTurn(sat, wakePhrase.takeIf { followUps == 0 }, wake.takeIf { followUps == 0 }, conversation) else turn(pipeline, wakePhrase.takeIf { followUps == 0 }, conversation) } }
                 if (ok.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch // stop() or a newer turn
                 if (ok.isFailure || ok.getOrNull() == null) {
                     Log.w(TAG, "turn ended badly: ${ok.exceptionOrNull() ?: "timed out"}")
                     _state.update { it?.copy(phase = VoicePhase.ERROR, reply = "Something went wrong. Try again.") }
+                    settle()
                     delay(3_000)
                     break
                 }
@@ -333,6 +377,7 @@ class Voice(
                 _state.value = VoiceState(followUp = true, conversationId = conversation)
                 chime()
             }
+            } finally { focus.release() }
             _state.value = null
             playQueued()
         }
@@ -346,6 +391,7 @@ class Voice(
     private suspend fun turn(pipeline: String, wakePhrase: String?, conversation: String?): String {
         run {
             if (settings.micBroken) { fail(MIC_BROKEN); return "" }
+            duck(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             // Quick start (only after the wake word): no chime, and the mic opens now, with room to hold what's said
             // while the models load and HA starts the run. If it won't open, carry on as for the header button.
             var recordedAt = 0L
@@ -446,7 +492,7 @@ class Voice(
                     end.conversationId?.takeIf { it.isNotEmpty() }?.let { return it }
                 }
                 _state.update { it?.takeIf { s -> s.phase == VoicePhase.ERROR } ?: it?.copy(phase = VoicePhase.DONE) }
-                if (_state.value?.quiet != true) delay(4_000)
+                if (_state.value?.quiet != true) { settle(); delay(4_000) }
                 return ""
             } finally {
                 mic?.release()
@@ -469,11 +515,13 @@ class Voice(
     /**
      * One turn through the ESPHome satellite connection ([EspServer]): HA runs the pipeline (the assistant is chosen
      * on the device's page there), the mic goes over the same socket, and its events are shown like the WebSocket
-     * path's. No follow-ups in this step; always returns "".
+     * path's. Returns the conversation id to continue when HA asked something back and follow-ups are on, else "";
+     * a follow-up passes [conversation] and no wake word.
      */
     @SuppressLint("MissingPermission")
-    private suspend fun espTurn(sat: EspServer, wakePhrase: String?, wake: EspWakeVerify?): String {
+    private suspend fun espTurn(sat: EspServer, wakePhrase: String?, wake: EspWakeVerify?, conversation: String? = null): String {
         if (settings.micBroken) { fail(MIC_BROKEN); return "" }
+        duck(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         var quick: AudioRecord? = null
         if (settings.quickStart && wakePhrase != null) { quick = quickMic(); if (quick == null) chime() }
         val mic = quick ?: openMic()
@@ -481,8 +529,8 @@ class Voice(
         var run: EspServer.EspRun? = null
         try {
             // Socket writes can't happen on the main thread.
-            val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase, wake) }
-            if (r == null) { fail("Home Assistant didn't start listening."); return "" }
+            val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase, wake, conversation) }
+            if (r == null) { mic.release(); fail("Home Assistant didn't start listening."); return "" } // the mic must be free while the error lingers
             run = r
             val accepted = CompletableDeferred<Boolean>()
             val heardEnd = AtomicBoolean(false)
@@ -506,6 +554,7 @@ class Voice(
                 try {
                     if (withTimeoutOrNull(5_000) { accepted.await() } != true) {
                         if (_state.value?.quiet == true) return@coroutineScope "" // another tablet answered this wake word
+                        mic.release() // free while the error lingers
                         fail("Home Assistant didn't start listening."); return@coroutineScope ""
                     }
                     withContext(Dispatchers.IO) {
@@ -542,8 +591,14 @@ class Voice(
                         if (withTimeoutOrNull(PLAY_MS) { play(espReplyUrl(url, baseUrl)) } == null) Log.w(TAG, "tts playback timed out")
                     }
                     withContext(Dispatchers.IO) { r.replyFinished() }
+                    // With speak-early the final answer may still be arriving: wait briefly for what a follow-up needs.
+                    if (settings.followUps) withTimeoutOrNull(3_000) { _state.first { it == null || it.intentDone || it.phase == VoicePhase.ERROR } }
+                    val end = _state.value
+                    if (settings.followUps && end != null && end.phase != VoicePhase.ERROR && end.continueConversation) {
+                        end.conversationId?.takeIf { it.isNotEmpty() }?.let { return@coroutineScope it }
+                    }
                     _state.update { it?.takeIf { s -> s.phase == VoicePhase.ERROR } ?: it?.copy(phase = VoicePhase.DONE) }
-                    if (_state.value?.quiet != true) delay(4_000)
+                    if (_state.value?.quiet != true) { settle(); delay(4_000) }
                     ""
                 } finally {
                     events.cancel()
@@ -581,6 +636,7 @@ class Voice(
         if (text.isBlank()) return
         if (_state.value != null) { if (queue.size < MAX_QUEUED) queue.addLast(Queued({ say(text, pipeline) })); return }
         val mine = VoiceState(phase = VoicePhase.SPEAKING, reply = text)
+        val lingering = mine.copy(settled = true)
         _state.value = mine
         job = scope.launch {
             val url = CompletableDeferred<String?>()
@@ -600,10 +656,13 @@ class Voice(
                 withTimeoutOrNull(15_000) { url.await() }?.takeIf { it.isNotEmpty() }?.let {
                     withTimeoutOrNull(PLAY_MS) { play(if (it.startsWith("http")) it else baseUrl.trimEnd('/') + it) }
                 }
+                focus.release(); _state.compareAndSet(mine, lingering) // playback is over: the wake word may have the mic
                 delay(2_000)
             } finally {
                 sub.cancel()
-                if (_state.compareAndSet(mine, null)) playQueued() // a turn that cut in keeps its bubble
+                focus.release()
+                // A turn that cut in keeps its bubble.
+                if (_state.compareAndSet(lingering, null) || _state.compareAndSet(mine, null)) playQueued()
             }
         }
     }
@@ -620,6 +679,7 @@ class Voice(
             return
         }
         val mine = VoiceState(phase = VoicePhase.SPEAKING, reply = a.text)
+        val lingering = mine.copy(settled = true)
         _state.value = mine
         job = scope.launch {
             var ok = false
@@ -629,8 +689,9 @@ class Voice(
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { reply(ok) } // socket write: not on the main thread
             }
-            if (a.startConversation) { start(settings.voicePipeline, silent = true); return@launch }
-            try { delay(2_000) } finally { if (_state.compareAndSet(mine, null)) playQueued() }
+            if (a.startConversation) { focus.release(); start(settings.voicePipeline, silent = true); return@launch }
+            focus.release(); _state.compareAndSet(mine, lingering) // playback is over: the wake word may have the mic
+            try { delay(2_000) } finally { if (_state.compareAndSet(lingering, null) || _state.compareAndSet(mine, null)) playQueued() }
         }
     }
 
@@ -644,11 +705,13 @@ class Voice(
 
     private suspend fun fail(message: String) {
         _state.update { it?.copy(phase = VoicePhase.ERROR, reply = message) }
+        settle()
         delay(4_000)
     }
 
     /** Plays the reply and returns when it's done: true if something was heard, false if it failed. */
     private suspend fun play(url: String): Boolean {
+        duck(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         if (settings.streamReplies) try { if (streamPlay(url)) return true } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "streamed tts: $e") }
         return mediaPlayerPlay(url)
     }

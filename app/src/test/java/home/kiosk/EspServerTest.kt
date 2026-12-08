@@ -114,6 +114,13 @@ class EspServerTest {
         s.expect(EspGolden.TABLET_STOP)
     }
 
+    @Test fun aFollowUpRunSendsTheConversationId() {
+        val s = connect()
+        setup(s)
+        server.startRun(null, null, "01JCONV")!!
+        s.expect(EspGolden.TABLET_VOICE_START_FOLLOW_UP)
+    }
+
     @Test fun refusedRunAndNoStopAfterRunEnd() {
         val s = connect()
         setup(s)

@@ -5,6 +5,22 @@ import org.junit.Test
 import java.io.File
 
 class WakeWordTest {
+    @Test fun wakeWordRunsWhenNoTurnOrOnceItHasSettled() {
+        fun allowed(turn: VoiceState?, call: Boolean = false, paused: Boolean = false, broken: Boolean = false) = wakeAllowed(turn, call, paused, broken)
+        assertEquals(true, allowed(null))
+        assertEquals(true, allowed(VoiceState(phase = VoicePhase.DONE, settled = true)))
+        assertEquals(true, allowed(VoiceState(phase = VoicePhase.ERROR, settled = true)))
+        assertEquals(false, allowed(VoiceState(phase = VoicePhase.LISTENING)))
+        assertEquals(false, allowed(VoiceState(phase = VoicePhase.SPEAKING)))
+        assertEquals(false, allowed(VoiceState(phase = VoicePhase.THINKING)))
+        assertEquals(false, allowed(VoiceState(followUp = true))) // HA asked back: still the same conversation, not settled
+        assertEquals(false, allowed(null, call = true))
+        assertEquals(false, allowed(VoiceState(settled = true), call = true))
+        assertEquals(false, allowed(null, paused = true))
+        assertEquals(false, allowed(null, broken = true))
+        assertEquals(false, allowed(VoiceState(settled = true), broken = true))
+    }
+
     @Test fun bundledManifestsParse() {
         WAKE_WORDS.forEach { (id, _) ->
             val m = WakeModel.parse(id, File("src/main/assets/wakeword/$id.json").readText())
