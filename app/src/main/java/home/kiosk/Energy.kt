@@ -185,7 +185,7 @@ fun EnergyCard(card: JSONObject, ctx: CardContext, top: Boolean) {
     val view = energyView(type) ?: return
     if (view == EnergyView.NONE) return
     if (view == EnergyView.DATE) {
-        Text("Today · " + SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date()), color = TextDim, fontSize = 15.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+        Text("Today · " + SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(Date()), color = TextDim, fontSize = 15.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
         return
     }
     val data = rememberEnergy() ?: return

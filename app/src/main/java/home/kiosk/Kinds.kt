@@ -83,11 +83,11 @@ fun nudgedTarget(e: Entity, up: Boolean): Double? {
     return if (up) target + step else target - step
 }
 
-/** "2026-10-16T13:06:27+00:00" -> local "6:06 AM", with the weekday when it isn't today. */
+/** "2026-10-16T13:06:27+00:00" -> local "06:06", with the weekday when it isn't today. */
 fun timeText(iso: String, now: Date = Date()): String {
     val date = parseIso(iso) ?: return iso
     val day = SimpleDateFormat("yyyyMMdd", Locale.US)
-    val pattern = if (day.format(date) == day.format(now)) "h:mm a" else "EEE h:mm a"
+    val pattern = if (day.format(date) == day.format(now)) "HH:mm" else "EEE HH:mm"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(date)
 }
 

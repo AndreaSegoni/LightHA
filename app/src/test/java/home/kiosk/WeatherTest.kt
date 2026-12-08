@@ -22,7 +22,7 @@ class WeatherTest {
             val now = parseIso("2026-10-16T12:00:00+00:00")!!
             assertEquals("Today", forecastLabel(items[0].time, daily = true, now = now))
             assertEquals("Sat", forecastLabel(items[1].time, daily = true, now = now))
-            assertEquals("3 PM", forecastLabel(parseIso("2026-10-16T15:00:00+00:00")!!, daily = false, now = now))
+            assertEquals("15:00", forecastLabel(parseIso("2026-10-16T15:00:00+00:00")!!, daily = false, now = now))
         } finally {
             TimeZone.setDefault(tz)
         }

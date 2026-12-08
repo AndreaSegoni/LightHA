@@ -34,8 +34,8 @@ class KindsTest {
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
         try {
             val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).parse("2026-10-16 08:00")!!
-            assertEquals("1:06 PM", timeText("2026-10-16T13:06:27.123+00:00", now))
-            assertEquals("Thu 12:25 AM", timeText("2026-10-15T00:25:02+00:00", now))
+            assertEquals("13:06", timeText("2026-10-16T13:06:27.123+00:00", now))
+            assertEquals("Thu 00:25", timeText("2026-10-15T00:25:02+00:00", now))
             assertEquals("garbage", timeText("garbage", now))
         } finally {
             java.util.TimeZone.setDefault(tz)

@@ -208,8 +208,8 @@ fun upcomingLines(defaults: JSONObject, item: JSONObject): List<String> {
         var out = Regex("""\$([a-z_]+)""").replace(template) { m -> if (m.groupValues[1] in setOf("day", "time", "date")) m.value else item.text(m.groupValues[1]) }
         if (air != null) {
             out = out.replace("\$day", SimpleDateFormat("EEE", Locale.getDefault()).format(air))
-                .replace("\$time", SimpleDateFormat("h:mm a", Locale.getDefault()).format(air))
-                .replace("\$date", SimpleDateFormat("MMM d", Locale.getDefault()).format(air))
+                .replace("\$time", SimpleDateFormat("HH:mm", Locale.getDefault()).format(air))
+                .replace("\$date", SimpleDateFormat("d MMM", Locale.getDefault()).format(air))
         }
         return out
     }

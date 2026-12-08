@@ -161,8 +161,8 @@ fun Screensaver(style: Int, url: String, weather: Entity?, onWake: () -> Unit) {
         ) else {
             val (x, y) = saverOffset(now / 60_000, maxWidth.value * 0.6f, maxHeight.value * 0.7f)
             Column(Modifier.offset(x.dp, y.dp)) {
-                Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(now)), color = Color(0xFF6A6F78), fontSize = 72.sp, fontWeight = FontWeight.Light)
-                Text(SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now)), color = Color(0xFF4A4F58), fontSize = 18.sp)
+                Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), color = Color(0xFF6A6F78), fontSize = 72.sp, fontWeight = FontWeight.Light)
+                Text(SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(now)), color = Color(0xFF4A4F58), fontSize = 18.sp)
                 if (style == 1 && weather != null) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(weatherIcon(weather.state), null, tint = Color(0xFF6A6F78), modifier = Modifier.size(32.dp))
                     val temp = weather.attributes.optDouble("temperature").takeUnless { it.isNaN() }?.let { "${it.roundToInt()}${weather.attributes.optString("temperature_unit", "°")}  " }.orEmpty()

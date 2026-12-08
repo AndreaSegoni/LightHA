@@ -71,7 +71,7 @@ fun parseForecast(event: JSONObject): List<ForecastItem> {
 
 /** "3 PM" for hourly; "Today" / "Tue" for daily. */
 fun forecastLabel(time: Date, daily: Boolean, now: Date = Date()): String {
-    if (!daily) return SimpleDateFormat("h a", Locale.getDefault()).format(time)
+    if (!daily) return SimpleDateFormat("HH:mm", Locale.getDefault()).format(time)
     val day = SimpleDateFormat("yyyyMMdd", Locale.US)
     return if (day.format(time) == day.format(now)) "Today" else SimpleDateFormat("EEE", Locale.getDefault()).format(time)
 }

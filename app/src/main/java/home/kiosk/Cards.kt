@@ -364,7 +364,7 @@ fun Clock() {
         }
     }
     Column(Modifier.padding(4.dp)) {
-        Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(now)), fontSize = 64.sp, fontWeight = FontWeight.Light, color = Color.White)
-        Text(SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date(now)), fontSize = 18.sp, color = TextDim)
+        Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), fontSize = 64.sp, fontWeight = FontWeight.Light, color = Color.White)
+        Text(SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(Date(now)), fontSize = 18.sp, color = TextDim)
     }
 }

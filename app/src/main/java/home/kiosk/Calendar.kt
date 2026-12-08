@@ -97,7 +97,7 @@ fun groupByDay(events: List<CalEvent>, now: Date = Date()): List<Pair<String, Li
             val label = when (k) {
                 today -> "Today"
                 tomorrow -> "Tomorrow"
-                else -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(list.first().start)
+                else -> SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(list.first().start)
             }
             label to list
         }
@@ -214,7 +214,7 @@ private fun MonthGrid(events: List<CalEvent>, eventSp: Float, timeSp: Float) {
 
 @Composable
 private fun EventRow(e: CalEvent, eventSp: Float, timeSp: Float) {
-    val time = SimpleDateFormat("h:mm a", Locale.getDefault())
+    val time = SimpleDateFormat("HH:mm", Locale.getDefault())
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(e.color))
         Spacer(Modifier.width(12.dp))
