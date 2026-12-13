@@ -26,7 +26,7 @@ class CalendarTest {
 
             val now = parseIso("2026-10-15T17:30:00-06:00")!!
             val groups = groupByDay(events, now)
-            assertEquals(listOf("Today", "Tomorrow", "Sat, Oct 17"), groups.map { it.first })
+            assertEquals(listOf("Today", "Tomorrow", "Sat 17 Oct"), groups.map { it.first })
             assertEquals(listOf("Earlier today", "Therapy"), groups[0].second.map { it.title }) // today's past events stay listed
             assertEquals(listOf("Vacuum stairs", "Dentist"), groups[1].second.map { it.title }) // all-day first
         } finally {

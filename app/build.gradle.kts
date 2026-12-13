@@ -28,7 +28,8 @@ android {
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") } // the tablets; skips x86 emulator builds
     }
 
-    externalNativeBuild {
+    // -PnoNative builds without the wake word engine (no network for its CMake deps); the app then runs without wake word/VAD
+    if (!project.hasProperty("noNative")) externalNativeBuild {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "4.1.2" }
     }
 

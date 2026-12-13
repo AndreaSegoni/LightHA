@@ -74,7 +74,7 @@ fun wakeCutoff(base: Float, sensitivity: Int) = (base + when (sensitivity) { 1 -
 
 /** JNI wrapper over the native microWakeWord engine in src/main/cpp. Not thread-safe: one per listening thread. */
 class MicroWakeWord(model: ByteBuffer, stepMs: Int, cutoff: Float, window: Int) : Closeable {
-    private var handle = nativeCreate(model, 16_000, stepMs, cutoff, window)
+    private var handle = if (AVAILABLE) nativeCreate(model, 16_000, stepMs, cutoff, window) else 0L
 
     init { check(handle != 0L) { "wake word engine failed to load the model" } }
 
@@ -90,7 +90,8 @@ class MicroWakeWord(model: ByteBuffer, stepMs: Int, cutoff: Float, window: Int) 
     }
 
     companion object {
-        init { System.loadLibrary("microwakeword") }
+        /** False in builds without the native engine (-PnoNative): wake word and VAD are then unavailable, not a crash. */
+        val AVAILABLE = runCatching { System.loadLibrary("microwakeword") }.isSuccess
 
         @JvmStatic external fun nativeCreate(model: ByteBuffer, sampleRate: Int, stepMs: Int, cutoff: Float, window: Int): Long
         @JvmStatic external fun nativeProcessAudio(handle: Long, samples: ShortArray): Boolean
