@@ -20,13 +20,13 @@ class KindsTest {
 
     @Test fun stateTexts() {
         assertEquals("50%", stateText(e("light.a", "on", """{"brightness":128}""")))
-        assertEquals("20.5° → 22°", stateText(e("climate.lr", "heat", """{"current_temperature":20.5,"temperature":22}""")))
-        assertEquals("Off · 19°", stateText(e("climate.lr", "off", """{"current_temperature":19,"temperature":null}""")))
-        assertEquals("Open", stateText(e("binary_sensor.door", "on", """{"device_class":"door"}""")))
-        assertEquals("21.4°C", stateText(e("sensor.t", "21.44", """{"unit_of_measurement":"°C"}""")))
+        assertEquals("20,5° → 22°", stateText(e("climate.lr", "heat", """{"current_temperature":20.5,"temperature":22}""")))
+        assertEquals("Spento · 19°", stateText(e("climate.lr", "off", """{"current_temperature":19,"temperature":null}""")))
+        assertEquals("Aperta", stateText(e("binary_sensor.door", "on", """{"device_class":"door"}""")))
+        assertEquals("21,4°C", stateText(e("sensor.t", "21.44", """{"unit_of_measurement":"°C"}""")))
         assertEquals("230 W", stateText(e("sensor.p", "230", """{"unit_of_measurement":"W"}""")))
         assertEquals("Song — Band", stateText(e("media_player.x", "playing", """{"media_title":"Song","media_artist":"Band"}""")))
-        assertEquals("40% open", stateText(e("cover.blind", "open", """{"current_position":40}""")))
+        assertEquals("Aperta al 40%", stateText(e("cover.blind", "open", """{"current_position":40}""")))
     }
 
     @Test fun timestampsAndWeather() {
@@ -40,7 +40,7 @@ class KindsTest {
         } finally {
             java.util.TimeZone.setDefault(tz)
         }
-        assertEquals("Partly cloudy", stateText(e("weather.home", "partlycloudy")))
+        assertEquals("Poco nuvoloso", stateText(e("weather.home", "partlycloudy")))
         assertEquals("", stateText(e("input_button.cam", "unknown"))) // never pressed is fine
     }
 

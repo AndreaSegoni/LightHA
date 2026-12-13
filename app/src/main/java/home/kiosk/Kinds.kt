@@ -39,7 +39,7 @@ fun isActive(e: Entity): Boolean = when (kindOf(e)) {
 }
 
 fun stateText(e: Entity): String {
-    if (e.unavailable) return "Unavailable"
+    if (e.unavailable) return "Non disponibile"
     val a = e.attributes
     return when (kindOf(e)) {
         Kind.LIGHT -> if (e.state == "on" && !a.isNull("brightness") && a.has("brightness")) {
@@ -49,12 +49,12 @@ fun stateText(e: Entity): String {
             val cur = a.optNum("current_temperature")
             val target = a.optNum("temperature")
             when {
-                e.state == "off" -> "Off" + (cur?.let { " · ${deg(it)}" } ?: "")
+                e.state == "off" -> "Spento" + (cur?.let { " · ${deg(it)}" } ?: "")
                 cur != null && target != null -> "${deg(cur)} → ${deg(target)}"
                 else -> cap(e.state)
             }
         }
-        Kind.COVER -> a.optNum("current_position")?.let { "${it.toInt()}% open" } ?: cap(e.state)
+        Kind.COVER -> a.optNum("current_position")?.let { coverText(e.state, it.toInt()) } ?: cap(e.state)
         Kind.MEDIA -> listOf(a.text("media_title"), a.text("media_artist"))
             .filter { it.isNotEmpty() }.joinToString(" — ").ifEmpty { cap(e.state) }
         Kind.READOUT ->
@@ -124,29 +124,65 @@ fun activePlayer(ids: List<String>, states: Map<String, Entity>): String? =
 fun clockText(seconds: Double): String = "%d:%02d".format(Locale.US, seconds.toInt() / 60, seconds.toInt() % 60)
 
 fun weatherText(state: String) = when (state) {
-    "partlycloudy" -> "Partly cloudy"
-    "clear-night" -> "Clear"
-    "lightning-rainy" -> "Thunderstorms"
-    "snowy-rainy" -> "Sleet"
+    "sunny" -> "Sereno"
+    "clear-night" -> "Sereno"
+    "partlycloudy" -> "Poco nuvoloso"
+    "cloudy" -> "Nuvoloso"
+    "rainy" -> "Pioggia"
+    "pouring" -> "Pioggia forte"
+    "lightning" -> "Temporale"
+    "lightning-rainy" -> "Temporale"
+    "snowy" -> "Neve"
+    "snowy-rainy" -> "Nevischio"
+    "hail" -> "Grandine"
+    "fog" -> "Nebbia"
+    "windy", "windy-variant" -> "Ventoso"
+    "exceptional" -> "Allerta"
     else -> cap(state.replace('-', ' '))
 }
 
+/** Cover with a position: "Chiusa", "Aperta", "Aperta al 40%", or moving. */
+private fun coverText(state: String, pos: Int) = when {
+    state == "opening" -> "In apertura"
+    state == "closing" -> "In chiusura"
+    pos <= 0 -> "Chiusa"
+    pos >= 100 -> "Aperta"
+    else -> "Aperta al $pos%"
+}
+
 private fun binaryText(deviceClass: String, on: Boolean) = when (deviceClass) {
-    "door", "window", "opening", "garage_door" -> if (on) "Open" else "Closed"
-    "motion", "occupancy", "presence" -> if (on) "Detected" else "Clear"
-    "moisture" -> if (on) "Wet" else "Dry"
-    "lock" -> if (on) "Unlocked" else "Locked"
-    else -> if (on) "On" else "Off"
+    "door", "window", "opening", "garage_door" -> if (on) "Aperta" else "Chiusa"
+    "motion", "occupancy", "presence" -> if (on) "Rilevato" else "Libero"
+    "moisture" -> if (on) "Bagnato" else "Asciutto"
+    "lock" -> if (on) "Aperta" else "Chiusa"
+    else -> if (on) "Acceso" else "Spento"
 }
 
 private fun org.json.JSONObject.optNum(key: String): Double? =
     if (has(key) && !isNull(key)) optDouble(key).takeUnless { it.isNaN() } else null
 
-fun num(d: Double) = if (d == Math.rint(d)) d.toLong().toString() else String.format(Locale.US, "%.1f", d)
+fun num(d: Double) = if (d == Math.rint(d)) d.toLong().toString() else String.format(Locale.ITALY, "%.1f", d)
 private fun deg(d: Double) = num(d) + "°"
 private fun unit(u: String) = when {
     u.isEmpty() -> ""
     u == "%" || u.startsWith("°") -> u
     else -> " $u"
 }
-private fun cap(s: String) = s.replace('_', ' ').replaceFirstChar { it.uppercase() }
+/** HA's raw states in Italian; anything unknown is shown as HA sends it, capitalised. */
+private val STATE_IT = mapOf(
+    "on" to "Acceso", "off" to "Spento", "open" to "Aperta", "closed" to "Chiusa",
+    "opening" to "In apertura", "closing" to "In chiusura", "stopped" to "Ferma",
+    "locked" to "Chiusa", "unlocked" to "Aperta", "locking" to "Chiusura", "unlocking" to "Apertura", "jammed" to "Bloccata",
+    "playing" to "In riproduzione", "paused" to "In pausa", "idle" to "Inattivo", "standby" to "Standby", "buffering" to "Caricamento",
+    "home" to "A casa", "not_home" to "Fuori",
+    "docked" to "In base", "cleaning" to "In pulizia", "returning" to "Sta rientrando", "error" to "Errore",
+    "disarmed" to "Disinserito", "armed_home" to "Inserito casa", "armed_away" to "Inserito fuori",
+    "armed_night" to "Inserito notte", "armed_vacation" to "Inserito vacanza", "armed_custom_bypass" to "Inserito",
+    "arming" to "Inserimento", "pending" to "In attesa", "triggered" to "Scattato",
+    "heat" to "Riscalda", "cool" to "Raffredda", "dry" to "Deumidifica", "fan_only" to "Ventola",
+    "auto" to "Auto", "heat_cool" to "Auto",
+    "above_horizon" to "Giorno", "below_horizon" to "Notte",
+    "unknown" to "Sconosciuto", "unavailable" to "Non disponibile",
+)
+
+private fun cap(s: String) = STATE_IT[s] ?: s.replace('_', ' ').replaceFirstChar { it.uppercase() }

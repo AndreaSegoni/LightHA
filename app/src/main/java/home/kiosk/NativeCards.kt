@@ -327,6 +327,17 @@ fun HumidifierCard(card: JSONObject, ctx: CardContext) {
 private val ALARM_FEATURES = mapOf("arm_home" to 1L, "arm_away" to 2L, "arm_night" to 4L, "arm_custom_bypass" to 16L, "arm_vacation" to 32L)
 
 /** The arm buttons a disarmed panel offers: the card's `states`, else home/away filtered by what the panel supports. */
+/** Alarm panel button text, in Italian. */
+fun alarmActionLabel(act: String) = when (act) {
+    "disarm" -> "Disinserisci"
+    "arm_home" -> "Inserisci casa"
+    "arm_away" -> "Inserisci fuori"
+    "arm_night" -> "Inserisci notte"
+    "arm_vacation" -> "Inserisci vacanza"
+    "arm_custom_bypass" -> "Inserisci"
+    else -> act.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
 fun alarmActions(card: JSONObject, e: Entity): List<String> {
     if (e.state != "disarmed") return listOf("disarm")
     card.optJSONArray("states")?.let { arr -> return (0 until arr.length()).map { arr.optString(it) } }
@@ -344,13 +355,13 @@ fun AlarmCard(card: JSONObject, ctx: CardContext) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { ctx.openMoreInfo(e.id) }) {
             Icon(Icons.Rounded.Shield, null, tint = if (e.state == "disarmed") TextDim else Danger, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(8.dp))
-            Text("${card.text("name").ifEmpty { e.name }} · ${e.state.replace('_', ' ').replaceFirstChar { it.uppercase() }}", color = Color.White, fontSize = 16.sp)
+            Text("${card.text("name").ifEmpty { e.name }} · ${stateText(e)}", color = Color.White, fontSize = 16.sp)
         }
         Spacer(Modifier.height(12.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             alarmActions(card, e).forEach { act ->
                 Text(
-                    act.removePrefix("arm_").replace('_', ' ').replaceFirstChar { it.uppercase() }.let { if (act == "disarm") "Disarm" else "Arm $it" },
+                    alarmActionLabel(act),
                     color = CardBg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(if (act == "disarm") Danger else Amber)
                         .clickable {
@@ -363,7 +374,7 @@ fun AlarmCard(card: JSONObject, ctx: CardContext) {
         // Numeric codes get HA's keypad; text codes aren't typed on a wall tablet.
         if (format == "number") {
             Spacer(Modifier.height(12.dp))
-            Text("•".repeat(code.length).ifEmpty { "Code" }, color = if (code.isEmpty()) TextDim else Color.White, fontSize = 20.sp)
+            Text("•".repeat(code.length).ifEmpty { "Codice" }, color = if (code.isEmpty()) TextDim else Color.White, fontSize = 20.sp)
             listOf("123", "456", "789", "C0<").forEach { keys ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
                     keys.forEach { k ->
@@ -374,7 +385,7 @@ fun AlarmCard(card: JSONObject, ctx: CardContext) {
                             contentAlignment = Alignment.Center,
                         ) {
                             when (k) {
-                                'C' -> Icon(Icons.Rounded.Close, "Clear", tint = Color.White)
+                                'C' -> Icon(Icons.Rounded.Close, "Cancella", tint = Color.White)
                                 '<' -> Icon(Icons.Rounded.Backspace, "Delete", tint = Color.White)
                                 else -> Text(k.toString(), color = Color.White, fontSize = 20.sp)
                             }
