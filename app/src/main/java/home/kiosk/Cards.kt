@@ -343,7 +343,7 @@ private fun isTemplateBadge(b: JSONObject) = b.optString("type") == "custom:mush
 @Composable
 fun Surface(top: Boolean, content: @Composable () -> Unit) {
     if (!top) return content()
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(vertical = 6.dp)) { content() }
+    Box(Modifier.fillMaxWidth().cardSurface().padding(vertical = 6.dp)) { content() }
 }
 
 @Composable

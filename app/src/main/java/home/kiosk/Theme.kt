@@ -11,6 +11,9 @@ val PALETTES = listOf(
     ThemePalette("Black", Color(0xFF000000), Color(0xFF101113), Color(0xFF1F2125), Color(0xFF8A8F98)),
     ThemePalette("Slate", Color(0xFF0F141B), Color(0xFF18202A), Color(0xFF25303D), Color(0xFF8C99AA)),
     ThemePalette("Warm", Color(0xFF13110F), Color(0xFF1D1A17), Color(0xFF2D2824), Color(0xFF9C948B)),
+    ThemePalette("Notte", Color(0xFF0A0F1F), Color(0xFF131A2E), Color(0xFF212B45), Color(0xFF8D97B3)),
+    ThemePalette("Bosco", Color(0xFF0C1310), Color(0xFF15201A), Color(0xFF223229), Color(0xFF8FA396)),
+    ThemePalette("Grigio", Color(0xFF1C1D21), Color(0xFF26282D), Color(0xFF35383F), Color(0xFF9EA2AB)),
 )
 
 /** Settings → Appearance → Accent: active tiles, selected chips, switches, primary buttons. The first is the original. */
@@ -21,6 +24,11 @@ val ACCENTS = listOf(
     "Green" to Color(0xFF81C784),
     "Purple" to Color(0xFFB39DDB),
     "Pink" to Color(0xFFF48FB1),
+    "Rosso" to Color(0xFFEF5350),
+    "Arancio" to Color(0xFFFF8A50),
+    "Giallo" to Color(0xFFFFE082),
+    "Ciano" to Color(0xFF4DD0E1),
+    "Bianco" to Color(0xFFECEFF1),
 )
 
 fun paletteAt(i: Int) = PALETTES.getOrElse(i) { PALETTES[0] }

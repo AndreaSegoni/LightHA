@@ -107,7 +107,7 @@ fun WeatherCard(card: JSONObject, ctx: CardContext) {
     }) { parseForecast(it).firstOrNull() }
     val tap = ctx.runner(tapAct(card, id), id) ?: { ctx.openMoreInfo(id) }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(20.dp)) {
+    Column(Modifier.fillMaxWidth().cardSurface().padding(20.dp)) {
         if (card.optBoolean("show_current", true)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = tap), verticalAlignment = Alignment.CenterVertically) {
                 Icon(weatherIcon(e.state), null, tint = Sun, modifier = Modifier.size(56.dp))

@@ -424,7 +424,7 @@ fun PictureCard(card: JSONObject, ctx: CardContext) {
     val tap = ctx.runner(tapAct(card, id.ifEmpty { null }), id.ifEmpty { null }) ?: e?.let { { ctx.openMoreInfo(it.id) } }
     val glance = entityRows(JSONObject().put("entities", card.optJSONArray("entities") ?: JSONArray())).mapNotNull { ctx.states[it.text("entity")] }
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg)
+        Modifier.fillMaxWidth().cardSurface()
             .combinedClickable(onClick = { tap?.invoke() }, onLongClick = card.optJSONObject("hold_action")?.let { ctx.runner(holdAct(card, id), id) }),
     ) {
         if (img != null) Image(img, null, Modifier.fillMaxWidth().aspectRatio(img.width.toFloat() / img.height.coerceAtLeast(1)), contentScale = ContentScale.Crop)
@@ -717,7 +717,7 @@ fun cssPercent(v: String?): Float? = v?.trim()?.takeIf { it.endsWith("%") }?.rem
 fun PictureElementsCard(card: JSONObject, ctx: CardContext) {
     val camera = ctx.states[card.text("camera_image")]?.attributes?.text("entity_picture")
     val img = rememberImage(pictureUrl(card, ctx.states) ?: camera)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg)) {
+    Box(Modifier.fillMaxWidth().cardSurface()) {
         if (img != null) Image(img, null, Modifier.fillMaxWidth().aspectRatio(img.width.toFloat() / img.height.coerceAtLeast(1)), contentScale = ContentScale.FillWidth)
         else Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize()) {

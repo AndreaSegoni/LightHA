@@ -140,7 +140,7 @@ fun CalendarCard(card: JSONObject, ctx: CardContext) {
         put("entity_id", weatherId); put("forecast_type", "daily")
     }) { f -> parseForecast(f).associateBy { DAY_KEY.format(it.time) } } else null
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth().cardSurface().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         (card.optString("title").ifEmpty { card.optString("name") }).takeIf { it.isNotEmpty() }
             ?.let { Text(it, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
         when {

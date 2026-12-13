@@ -140,7 +140,7 @@ fun TimerListCard(card: JSONObject, ctx: CardContext) {
     fun act(service: String, timer: ListTimer, extra: JSONObject.() -> Unit = {}) =
         ctx.call("timer_list", service, listOf(id), JSONObject().put("timer_id", timer.id).apply(extra))
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().cardSurface().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 card.optString("title").ifEmpty { entity?.name ?: "Timers" }, color = Color.White, fontSize = 18.sp,

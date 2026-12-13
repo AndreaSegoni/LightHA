@@ -191,7 +191,7 @@ fun RemoteCard(card: JSONObject, ctx: CardContext) {
     val h = look.button.dp
     val rows = card.optJSONArray("rows") ?: JSONArray("""[["back","home","menu"],["touchpad"],["volume_down","play_pause","volume_up"]]""")
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(look.pad.dp),
+        Modifier.fillMaxWidth().cardSurface().padding(look.pad.dp),
         verticalArrangement = Arrangement.spacedBy(look.gap.dp), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         (0 until rows.length()).forEach { r ->

@@ -65,7 +65,7 @@ fun TodoCard(card: JSONObject, ctx: CardContext) {
         adding = ""
     }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().cardSurface().padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(card.optString("title").ifEmpty { ctx.states[id]?.name ?: "To-do" }, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(

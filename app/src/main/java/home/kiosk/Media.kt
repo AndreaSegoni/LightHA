@@ -84,7 +84,7 @@ fun MediaCard(card: JSONObject, ctx: CardContext) {
     val hold = ctx.runner(holdAct(card, id), id)
     val active = e.state == "playing" || e.state == "paused"
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg)) {
+    Column(Modifier.fillMaxWidth().cardSurface()) {
         if (active) {
             Box(Modifier.fillMaxWidth().height(200.dp).clickable { hold?.invoke() }) {
                 Art(e)

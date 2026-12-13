@@ -20,8 +20,8 @@ android {
         applicationId = "home.kiosk.casa" // own id: installs next to the original LightHA
         minSdk = 21
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.9.2"
+        versionCode = 31
+        versionName = "0.10.0-casa"
         // Release builds ship with no server or token: first launch opens Settings.
         buildConfigField("String", "HA_URL", "\"\"")
         buildConfigField("String", "HA_TOKEN", "\"\"")

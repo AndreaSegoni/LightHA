@@ -73,6 +73,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -320,6 +323,11 @@ class MainActivity : ComponentActivity() {
                     Sensor("wifi_signal", "Wifi signal", rssi, "signal_strength", "dBm").takeIf { rssi > -127 }, // -127 = not connected
                     lux?.let { Sensor("light", "Light", Math.round(it), "illuminance", "lx") },
                     Runtime.getRuntime().let { Sensor("app_memory", "App memory", (it.totalMemory() - it.freeMemory() + Debug.getNativeHeapAllocatedSize()) shr 20, "data_size", "MB") },
+                    Sensor("screen_brightness", "Screen brightness", screenBrightnessPercent(), unit = "%"),
+                    Sensor("ip_address", "IP address", localIp()),
+                    runCatching { android.os.StatFs(filesDir.path).let { Sensor("storage_free", "Storage free", Math.round(it.availableBytes / 1e8) / 10.0, "data_size", "GB") } }.getOrNull(),
+                    Sensor("app_version", "App version", BuildConfig.VERSION_NAME),
+                    Sensor("in_use", "In use", idleMs() < 120_000, "occupancy"),
                 ).toTypedArray())
                 delay(60_000)
             }
@@ -356,7 +364,11 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            CompositionLocalProvider(LocalSettings provides settings, LocalHa provides ha) {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalSettings provides settings, LocalHa provides ha,
+                LocalDensity provides Density(density.density, density.fontScale * FONT_SCALES.getOrElse(settings.fontScale) { FONT_SCALES[1] }.second),
+            ) {
                 MaterialTheme(colorScheme = darkColorScheme(primary = Amber, onPrimary = CardBg, background = Bg, surface = Bg)) {
                     Box(Modifier.fillMaxSize().background(Bg)) {
                         Home(ha, lovelace, voice, intercom, onReconnect = ::recreate)
@@ -365,6 +377,11 @@ class MainActivity : ComponentActivity() {
                         call?.let { IntercomOverlay(it, intercom) }
                         val timer by timerAlert.collectAsStateWithLifecycle()
                         timer?.let { TimerAlert(it, onStop = ::stopTimer) }
+                        val cam by cameraOverlay.collectAsStateWithLifecycle()
+                        val states by ha.states.collectAsStateWithLifecycle()
+                        cam?.let { id -> CameraFullScreen(id, states[id]?.name ?: id, states) { cameraOverlay.value = null } }
+                        val n by notice.collectAsStateWithLifecycle()
+                        n?.let { NoticeBanner(it, Modifier.align(Alignment.TopCenter)) { notice.value = null } }
                     }
                 }
             }
@@ -460,6 +477,21 @@ class MainActivity : ComponentActivity() {
             "command_wake_word_detection" -> if (settings.remoteWakeControl) when (data.optString("command")) {
                 "turn_off" -> settings.wakePaused = true
                 "turn_on" -> settings.wakePaused = false
+            }
+            // A camera full screen, e.g. when the doorbell rings: data.command = camera entity, data.duration = seconds (default 60).
+            "command_camera" -> data.optString("command").takeIf { it.startsWith("camera.") }?.let { cam ->
+                wakeScreen(); commands.tryEmit("command_screen_on" to JSONObject())
+                cameraOverlay.value = cam
+                val secs = data.optInt("duration", 60)
+                if (secs > 0) lifecycleScope.launch { delay(secs * 1000L); if (cameraOverlay.value == cam) cameraOverlay.value = null }
+            }
+            "command_camera_close" -> cameraOverlay.value = null
+            "clear_notification" -> notice.value = null
+            else -> if (settings.showNotifications && !message.startsWith("command_") && !message.startsWith("intercom_") && data.optString("group") != "timers") {
+                val n = Notice(data.optString("title"), message, data.optInt("duration", 20), System.currentTimeMillis())
+                notice.value = n
+                wakeScreen(); commands.tryEmit("command_screen_on" to JSONObject())
+                if (n.seconds > 0) lifecycleScope.launch { delay(n.seconds * 1000L); if (notice.value == n) notice.value = null }
             }
         }
         // HA's own "timer finished" notification for timers started by voice on this tablet.
@@ -562,6 +594,21 @@ class MainActivity : ComponentActivity() {
     private fun wakeScreen() = (getSystemService(POWER_SERVICE) as PowerManager)
         .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "kiosk:follow").acquire(3_000)
 
+    /** The window's brightness when set here, else the system's (0..255 → %). */
+    private fun screenBrightnessPercent(): Int =
+        if (settings.brightness > 0f) Math.round(settings.brightness * 100)
+        else runCatching { Math.round(android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) * 100 / 255f) }.getOrDefault(0)
+
+    private fun localIp(): String = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().asSequence().filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.asSequence() }.filterIsInstance<java.net.Inet4Address>().firstOrNull()?.hostAddress
+    }.getOrNull() ?: "unknown"
+
+    /** A message from notify.mobile_app_<tablet> shown on screen; null = none. */
+    val notice = MutableStateFlow<Notice?>(null)
+    /** A camera HA asked to show full screen (command_camera); null = none. */
+    val cameraOverlay = MutableStateFlow<String?>(null)
+
     private var lastTouch = SystemClock.elapsedRealtime()
     private fun idleMs() = SystemClock.elapsedRealtime() - lastTouch
 
@@ -577,6 +624,9 @@ class MainActivity : ComponentActivity() {
     private fun awake() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive && !dreaming && !saverActive
 
     /** The chosen sleep: the screen off, or the screensaver (Android's now if the ROM allows, and the in-app one). */
+    /** Switches the screen off now if allowed (device admin); false = not allowed, use the screensaver. */
+    fun screenOffNow(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && ScreenOff.lock(this)
+
     private fun sleep() {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !dreaming) return // another app is in front
         if (settings.sleepAction == 1 && ScreenOff.lock(this)) return
@@ -741,7 +791,10 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
         while (settings.screensaverMinutes > 0) {
             delay(5_000)
             val busy = draft != null || popup != null || moreInfo != null || sheet || showSettings
-            if (!saver && shouldStartSaver(System.currentTimeMillis() - lastTouch[0], settings.screensaverMinutes, busy)) saver = true
+            if (!saver && shouldStartSaver(System.currentTimeMillis() - lastTouch[0], settings.screensaverMinutes, busy)) {
+                // "Screen off" chosen (and allowed): really switch the screen off instead of the in-app screensaver.
+                if (settings.sleepAction == 1 && activity.screenOffNow()) lastTouch[0] = System.currentTimeMillis() else saver = true
+            }
         }
     }
     // Camera motion wakes the in-app screensaver too (the activity already woke the screen).
@@ -809,7 +862,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
                         Text("  " + viewTitle(views[subview!!], subview!!), color = Color.White, fontSize = 15.sp)
                     }
-                } else if (tabs.size > 1) tabs.forEachIndexed { page, v ->
+                } else if (tabs.size > 1 && !settings.hideTabs) tabs.forEachIndexed { page, v ->
                     // Text tabs with an underline, so they don't read as badges/chips.
                     val on = page == pager.currentPage
                     Column(
@@ -840,12 +893,13 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
                 val hearing by wakeListening.collectAsStateWithLifecycle()
                 val timers by activeTimers.collectAsStateWithLifecycle()
                 TimerChips(timers)
+                if (settings.headerClock) HeaderClock()
                 if (settings.intercomCall) IconButton(onClick = { dialing = true }) { Icon(Icons.Rounded.Call, "Intercom", tint = TextDim) }
                 if (settings.voiceButton || settings.wakeWord.isNotEmpty()) IconButton(onClick = { voice.start(settings.voicePipeline) }) {
                     Icon(Icons.Rounded.Mic, "Ask Assist", tint = if (hearing) Amber else TextDim)
                 }
                 IconButton(onClick = { guarded { showSettings = true } }) { Icon(Icons.Rounded.Settings, "Settings", tint = TextDim) }
-                IconButton(onClick = { guarded { sheet = true } }) { Icon(Icons.Rounded.Edit, "Edit dashboard", tint = TextDim) }
+                if (!settings.hideEditButton) IconButton(onClick = { guarded { sheet = true } }) { Icon(Icons.Rounded.Edit, "Edit dashboard", tint = TextDim) }
             }
         }
         val msg = when {
@@ -1004,6 +1058,18 @@ private fun Section(cards: List<JSONObject>, ctx: CardContext, edit: SectionEdit
 }
 
 /** A finished Assist timer: [message] from HA and a big Stop. Sits above everything, like a call. */
+/** HH:mm in the header, updated on the minute. */
+@Composable
+private fun HeaderClock() {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) { value = System.currentTimeMillis(); delay(60_000 - value % 60_000) }
+    }
+    Text(
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale.ITALY).format(java.util.Date(now)),
+        color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 12.dp),
+    )
+}
+
 @Composable
 private fun TimerAlert(message: String, onStop: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0xCC000000)).pointerInput(Unit) { detectTapGestures {} }, contentAlignment = Alignment.Center) {

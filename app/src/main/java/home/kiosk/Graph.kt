@@ -154,7 +154,7 @@ fun GraphCard(card: JSONObject, ctx: CardContext) {
     val title = card.text("name").ifEmpty { lines[0].name ?: first?.name ?: lines[0].id }
     val tap = ctx.runner(tapAct(card, lines[0].id), lines[0].id) ?: { ctx.openMoreInfo(lines[0].id) }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg).clickable(onClick = tap).padding(20.dp)) {
+    Column(Modifier.fillMaxWidth().cardSurface().clickable(onClick = tap).padding(20.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(title, color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (lines.size == 1) first?.let { Text(stateText(it), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Light) }

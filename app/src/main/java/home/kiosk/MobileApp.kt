@@ -22,22 +22,33 @@ data class Sensor(val id: String, val name: String, val state: Any, val deviceCl
 }
 
 /** What Android's sticky ACTION_BATTERY_CHANGED broadcast says. */
-data class Battery(val percent: Int, val pluggedIn: Boolean, val tempC: Int) {
+data class Battery(val percent: Int, val pluggedIn: Boolean, val tempC: Int, val status: String = "unknown") {
     fun sensors() = listOf(
         Sensor("battery_level", "Battery level", percent, "battery", "%"),
         Sensor("charger", "Charger", pluggedIn, "plug"),
         Sensor("battery_temperature", "Battery temperature", tempC, "temperature", "°C"),
+        Sensor("battery_state", "Battery state", status),
     )
 
     companion object {
         fun from(i: Intent) = of(
             i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), i.getIntExtra(BatteryManager.EXTRA_SCALE, 100),
             i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0), i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0),
+            i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN),
         )
 
-        /** [tenthsC] is how Android reports temperature: 312 = 31.2 °C. */
-        fun of(level: Int, scale: Int, plugged: Int, tenthsC: Int) =
-            Battery(if (scale > 0) level * 100 / scale else level, plugged != 0, Math.round(tenthsC / 10f))
+        /** [tenthsC] is how Android reports temperature: 312 = 31.2 °C. [status] is BatteryManager.BATTERY_STATUS_*. */
+        fun of(level: Int, scale: Int, plugged: Int, tenthsC: Int, status: Int = BatteryManager.BATTERY_STATUS_UNKNOWN) =
+            Battery(if (scale > 0) level * 100 / scale else level, plugged != 0, Math.round(tenthsC / 10f), statusName(status))
+
+        /** Named like the Companion app's battery_state sensor. */
+        fun statusName(status: Int) = when (status) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "charging"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "discharging"
+            BatteryManager.BATTERY_STATUS_FULL -> "full"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "not_charging"
+            else -> "unknown"
+        }
     }
 }
 

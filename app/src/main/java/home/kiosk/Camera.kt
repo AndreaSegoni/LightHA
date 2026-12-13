@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -81,9 +82,12 @@ fun CameraCard(card: JSONObject, ctx: CardContext) {
     val base = LocalSettings.current.haUrl
     val picture by rememberUpdatedState(ctx.states[camId]?.attributes?.optString("entity_picture").orEmpty())
     val refresh = cameraRefreshMs(card)
+    val settings = LocalSettings.current
+    val live = when (settings.cameraLive) { 0 -> false; 2 -> true; else -> card.optString("camera_view") == "live" }
 
     // Refreshes only while the card is on screen; keeps the last frame while the next one loads.
-    val frame = polled(camId, refresh) { snapshotUrl(base, picture, System.currentTimeMillis())?.let { fetchImage(it, maxPx = 800) } }
+    val frame = if (live) rememberLiveFrame(camId, picture, base, maxPx = 800, maxFps = settings.cameraLiveFps, fallbackMs = refresh)
+    else polled(camId, refresh) { snapshotUrl(base, picture, System.currentTimeMillis())?.let { fetchImage(it, maxPx = 800) } }
 
     // picture-entity overlays another entity's name/state (e.g. the nursery temperature over the Nanit camera).
     val labelEntity = card.optString("entity").takeIf { it.isNotEmpty() }?.let { ctx.states[it] } ?: ctx.states[camId]
@@ -92,9 +96,9 @@ fun CameraCard(card: JSONObject, ctx: CardContext) {
     val tap = ctx.runner(tapAct(card, tapId), tapId) ?: { ctx.openMoreInfo(camId) }
     val ptz = card.optJSONArray("cameras")?.optJSONObject(index)?.optJSONObject("ptz")
     var fullScreen by remember { mutableStateOf(false) }
-    if (fullScreen) CameraFullScreen(camId, name, ctx) { fullScreen = false }
+    if (fullScreen) CameraFullScreen(camId, name, ctx.states) { fullScreen = false }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg)) {
+    Column(Modifier.fillMaxWidth().cardSurface()) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .combinedClickable(
@@ -116,6 +120,7 @@ fun CameraCard(card: JSONObject, ctx: CardContext) {
                 }
             }
             ptz?.let { PtzPad(it, ctx, Modifier.align(Alignment.TopEnd).padding(10.dp)) }
+            if (live) LiveBadge(Modifier.align(Alignment.TopStart).padding(10.dp))
         }
         if (ids.size > 1) {
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -151,22 +156,35 @@ private fun PtzPad(ptz: JSONObject, ctx: CardContext, modifier: Modifier) {
 /** Full-screen refresh: faster than the card, since only one camera is on screen. */
 const val FULL_SCREEN_REFRESH_MS = 1_000L
 
-/** One camera over the whole screen, fitted (not cropped). Any tap or back closes it. */
+/** A small red "LIVE" tag over a streaming picture. */
 @Composable
-fun CameraFullScreen(camId: String, name: String, ctx: CardContext, onClose: () -> Unit) {
-    val base = LocalSettings.current.haUrl
-    val picture by rememberUpdatedState(ctx.states[camId]?.attributes?.optString("entity_picture").orEmpty())
-    val frame = polled("full-$camId", FULL_SCREEN_REFRESH_MS) {
-        snapshotUrl(base, picture, System.currentTimeMillis())?.let { fetchImage(it, maxPx = 1600) }
+fun LiveBadge(modifier: Modifier) {
+    Row(modifier.background(Color(0x99000000), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).background(Color(0xFFE53935), CircleShape))
+        Text(" LIVE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
+}
+
+/** One camera over the whole screen, fitted (not cropped), live unless live video is off. Any tap or back closes it. */
+@Composable
+fun CameraFullScreen(camId: String, name: String, states: Map<String, Entity>, onClose: () -> Unit) {
+    val settings = LocalSettings.current
+    val base = settings.haUrl
+    val picture by rememberUpdatedState(states[camId]?.attributes?.optString("entity_picture").orEmpty())
+    val live = settings.cameraLive != 0
+    val frame = if (live) rememberLiveFrame("full-$camId", picture, base, maxPx = 1600, maxFps = 0, fallbackMs = FULL_SCREEN_REFRESH_MS)
+    else polled("full-$camId", FULL_SCREEN_REFRESH_MS) { snapshotUrl(base, picture, System.currentTimeMillis())?.let { fetchImage(it, maxPx = 1600) } }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onClose)) {
             if (frame != null) Image(frame, name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             else Icon(Icons.Rounded.Videocam, null, tint = TextDim, modifier = Modifier.align(Alignment.Center).size(56.dp))
-            Text(
-                name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.align(Alignment.TopStart).background(Color(0x88000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                if (live) LiveBadge(Modifier.padding(start = 10.dp))
+            }
         }
     }
 }

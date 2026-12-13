@@ -1,6 +1,14 @@
 package home.kiosk
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -60,6 +68,11 @@ val CardBg: Color get() = paletteAt(themeSettings?.themePalette ?: 0).card
 val Chip: Color get() = paletteAt(themeSettings?.themePalette ?: 0).chip
 /** The app's accent (amber unless changed): active tiles, selected chips, primary buttons. */
 val Amber: Color get() = accentAt(themeSettings?.themeAccent ?: 0)
+/** Card corners, from Settings → Aspetto. */
+val CardShape get() = RoundedCornerShape(CARD_RADII.getOrElse(themeSettings?.cardRadius ?: 2) { CARD_RADII[2] }.second.dp)
+/** A card's background: shape, colour and the optional border, as chosen in Settings → Aspetto. */
+fun Modifier.cardSurface(): Modifier = clip(CardShape).background(CardBg)
+    .let { if (themeSettings?.cardBorder == true) it.border(1.dp, Chip, CardShape) else it }
 private val Heat = Color(0xFFFF8A65)
 private val Cool = Color(0xFF64B5F6)
 private val Alert = Color(0xFFE57373)
@@ -90,21 +103,29 @@ fun EntityRow(
     }
     val tap = onTap ?: defaultTap
 
+    val st = themeSettings
+    val iconStyle = st?.iconStyle ?: ICON_CIRCLE
     Row(
         Modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(ROW_HEIGHTS.getOrElse(st?.rowHeight ?: 1) { 60 }.dp)
+            .let { if (active && st?.activeRowTint == true) it.background(accent.copy(alpha = 0.14f)) else it }
             .combinedClickable(onClick = { tap?.invoke() }, onLongClick = onHold, onDoubleClick = onDoubleTap)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).background(if (active) accent else Chip),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(iconOf(e, kind, active), null, tint = if (active) CardBg else TextDim, modifier = Modifier.size(20.dp))
+        if (iconStyle == ICON_PLAIN) {
+            Icon(iconOf(e, kind, active), null, tint = if (active) accent else TextDim, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(14.dp))
+        } else if (iconStyle != ICON_NONE) {
+            Box(
+                Modifier.size(36.dp).clip(if (iconStyle == ICON_SQUARE) RoundedCornerShape(10.dp) else CircleShape).background(if (active) accent else Chip),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(iconOf(e, kind, active), null, tint = if (active) CardBg else TextDim, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
         }
-        Spacer(Modifier.width(14.dp))
         val readout = kind == Kind.READOUT
         Column(Modifier.weight(1f)) {
             Text(label, color = if (e.unavailable) TextDim else Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -115,7 +136,8 @@ fun EntityRow(
         when {
             e.unavailable -> Unit
             readout -> Text(stateText(e), color = if (active) accent else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            kind == Kind.LIGHT || kind == Kind.TOGGLE -> Switch(
+            kind == Kind.COVER && st?.coverSlider != false && coverSettable(e) -> CoverSlider(e, accent, call)
+            (kind == Kind.LIGHT || kind == Kind.TOGGLE) && st?.rowSwitch != false -> Switch(
                 checked = e.state == "on",
                 onCheckedChange = { defaultTap?.invoke() },
                 colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = CardBg, uncheckedTrackColor = Chip, uncheckedBorderColor = Chip, uncheckedThumbColor = TextDim),
@@ -130,6 +152,26 @@ fun EntityRow(
             else -> Unit
         }
     }
+}
+
+/** Covers that report a position and accept set_cover_position (supported_features bit 4). */
+fun coverSettable(e: Entity) = e.attributes.has("current_position") && (e.attributes.optInt("supported_features") and 4) != 0
+
+/** Position slider in a cover's row: moves while dragging, sends the position when let go. */
+@Composable
+private fun CoverSlider(e: Entity, accent: Color, call: Call) {
+    val pos = e.attributes.optInt("current_position").toFloat()
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    Text("${(dragging ?: pos).toInt()}%", color = Color.White, fontSize = 14.sp, modifier = Modifier.width(44.dp))
+    Slider(
+        value = dragging ?: pos, onValueChange = { dragging = it }, valueRange = 0f..100f,
+        onValueChangeFinished = {
+            dragging?.let { call("cover", "set_cover_position", listOf(e.id), JSONObject().put("position", Math.round(it))) }
+            dragging = null
+        },
+        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Chip),
+        modifier = Modifier.width(150.dp),
+    )
 }
 
 @Composable

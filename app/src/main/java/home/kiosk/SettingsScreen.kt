@@ -340,7 +340,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 if (admin) {
                     Text("When the screen sleeps", color = Color.White, fontSize = 15.sp)
                     Choices(listOf(0 to "Screensaver", 1 to "Screen off"), settings.sleepAction) { settings.sleepAction = it }
-                    Text("For the followed entity and outside active hours.", color = TextDim, fontSize = 13.sp)
+                    Text("Per il timer di inattività, l'entità seguita e fuori dall'orario attivo. Con Screen off lo schermo si spegne davvero; si riaccende col tasto di accensione, con command_screen_on o quando l'entità seguita si accende.", color = TextDim, fontSize = 13.sp)
                 }
                 val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { settings.cameraMotion = it }
                 Toggle("Wake on camera motion", settings.cameraMotion) { on ->
@@ -431,6 +431,15 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                         }
                     }
                 }
+            }
+
+            if (page == PAGE_TABLET) Group("Notifiche e comandi da Home Assistant") {
+                Toggle("Mostra le notifiche a schermo", settings.showNotifications) { settings.showNotifications = it }
+                Text(
+                    "Con i sensori attivi, notify.mobile_app_<tablet> mostra il messaggio in alto (title, message; data.duration in secondi, 0 = finché non lo tocchi) e accende lo schermo. " +
+                        "message: command_camera con data.command: camera.esterna apre la telecamera a tutto schermo (data.duration, default 60 s); command_camera_close la chiude; clear_notification toglie il messaggio.",
+                    color = TextDim, fontSize = 13.sp,
+                )
             }
 
             if (page == PAGE_VOICE) Group("") {
@@ -689,6 +698,40 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Swatches(ACCENTS.map { it.second }, settings.themeAccent) { settings.themeAccent = it }
                 Text(
                     "Graphite and Amber are the original look. Black suits screens that glow in a dark room. Changes show right away.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
+            if (page == PAGE_APPEARANCE) Group("Pulsanti") {
+                Text("Icona", color = Color.White, fontSize = 15.sp)
+                Choices(listOf(ICON_CIRCLE to "Cerchio", ICON_SQUARE to "Quadrato", ICON_PLAIN to "Solo icona", ICON_NONE to "Nessuna"), settings.iconStyle) { settings.iconStyle = it }
+                Text("Altezza righe", color = Color.White, fontSize = 15.sp)
+                Choices(listOf(0 to "Compatta", 1 to "Normale", 2 to "Grande"), settings.rowHeight) { settings.rowHeight = it }
+                Toggle("Colora le righe accese", settings.activeRowTint) { settings.activeRowTint = it }
+                Toggle("Interruttore a destra di luci e prese", settings.rowSwitch) { settings.rowSwitch = it }
+                Toggle("Slider posizione nelle tapparelle", settings.coverSlider) { settings.coverSlider = it }
+                Text("Vale per tutte le righe delle entità e per le card mushroom. Le modifiche si vedono subito.", color = TextDim, fontSize = 13.sp)
+            }
+
+            if (page == PAGE_APPEARANCE) Group("Interfaccia") {
+                Text("Dimensione testo", color = Color.White, fontSize = 15.sp)
+                Choices(FONT_SCALES.mapIndexed { i, f -> i to f.first }, settings.fontScale) { settings.fontScale = it }
+                Text("Angoli delle card", color = Color.White, fontSize = 15.sp)
+                Choices(CARD_RADII.mapIndexed { i, r -> i to r.first }, settings.cardRadius) { settings.cardRadius = it }
+                Toggle("Bordo attorno alle card", settings.cardBorder) { settings.cardBorder = it }
+                Toggle("Orologio nella barra in alto", settings.headerClock) { settings.headerClock = it }
+                Toggle("Nascondi le schede delle viste", settings.hideTabs) { settings.hideTabs = it }
+                Toggle("Nascondi la matita di modifica", settings.hideEditButton) { settings.hideEditButton = it }
+            }
+
+            if (page == PAGE_APPEARANCE) Group("Telecamere") {
+                Text("Video", color = Color.White, fontSize = 15.sp)
+                Choices(listOf(0 to "Solo foto", 1 to "Live dove camera_view: live", 2 to "Sempre live"), settings.cameraLive) { settings.cameraLive = it }
+                Text("Fotogrammi al secondo nelle card", color = Color.White, fontSize = 15.sp)
+                Choices(listOf(2 to "2", 5 to "5", 10 to "10", 0 to "Max"), settings.cameraLiveFps) { settings.cameraLiveFps = it }
+                Text(
+                    "Il live usa lo stream MJPEG di Home Assistant: nessuna configurazione in più. Tenendo premuta una telecamera si apre a tutto schermo a piena velocità. " +
+                        "Sui tablet lenti tieni 2–5 fps nelle card. Il video si ferma quando l'app non è in primo piano.",
                     color = TextDim, fontSize = 13.sp,
                 )
             }

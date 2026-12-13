@@ -33,7 +33,7 @@ class MobileAppTest {
 
     @Test fun everySensorIsAllowedByDefault() {
         val default = REPORTABLE_SENSORS.joinToString(",") { it.first }
-        assertEquals(14, REPORTABLE_SENSORS.size)
+        assertEquals(20, REPORTABLE_SENSORS.size)
         REPORTABLE_SENSORS.forEach { assertTrue(it.first, sensorListed(default, it.first)) }
         assertTrue(sensorListed("battery_level, charger", "charger"))
     }

@@ -171,6 +171,34 @@ class Settings(private val prefs: SharedPreferences) {
     var themeAccent by int("theme_accent", 0)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
+    /** Camere: 0 solo foto, 1 video live per le card con camera_view: live, 2 video live per tutte. Il tutto schermo è live se non 0. */
+    var cameraLive by int("camera_live", 1)
+    /** Fotogrammi al secondo massimi delle card live (il tutto schermo va a piena velocità). */
+    var cameraLiveFps by int("camera_live_fps", 5)
+    /** Icona delle righe: [ICON_CIRCLE], [ICON_SQUARE], [ICON_PLAIN] o [ICON_NONE]. */
+    var iconStyle by int("icon_style", ICON_CIRCLE)
+    /** Altezza delle righe: 0 compatta, 1 normale (originale), 2 grande. */
+    var rowHeight by int("row_height", 1)
+    /** Sfondo colorato sulle righe accese. */
+    var activeRowTint by bool("active_row_tint", false)
+    /** Interruttore a destra delle luci/prese; spento = si tocca la riga. */
+    var rowSwitch by bool("row_switch", true)
+    /** Slider della posizione nelle righe delle tapparelle. */
+    var coverSlider by bool("cover_slider", true)
+    /** Dimensione testo: indice in [FONT_SCALES]. */
+    var fontScale by int("font_scale", 1)
+    /** Angoli delle card: indice in [CARD_RADII]. */
+    var cardRadius by int("card_radius", 2)
+    /** Bordo sottile attorno alle card. */
+    var cardBorder by bool("card_border", false)
+    /** Orologio nella barra in alto. */
+    var headerClock by bool("header_clock", false)
+    /** Nasconde la matita di modifica dalla barra in alto. */
+    var hideEditButton by bool("hide_edit_button", false)
+    /** Nasconde le schede delle viste (si cambia vista scorrendo). */
+    var hideTabs by bool("hide_tabs", false)
+    /** Mostra a schermo i messaggi di notify.mobile_app_<tablet>. */
+    var showNotifications by bool("show_notifications", true)
     /** Empty = no PIN. */
     var pin by string("pin", "")
     private var hidden by string("hidden_views", "")
@@ -216,7 +244,21 @@ val REPORTABLE_SENSORS = listOf(
     "volume_music" to "Volume music",
     "screen" to "Screen",
     "camera_motion" to "Camera motion",
+    "battery_state" to "Battery state",
+    "screen_brightness" to "Screen brightness",
+    "ip_address" to "IP address",
+    "storage_free" to "Storage free",
+    "app_version" to "App version",
+    "in_use" to "In use",
 )
+
+const val ICON_CIRCLE = 0
+const val ICON_SQUARE = 1
+const val ICON_PLAIN = 2
+const val ICON_NONE = 3
+val FONT_SCALES = listOf("90%" to 0.9f, "100%" to 1f, "115%" to 1.15f, "130%" to 1.3f)
+val CARD_RADII = listOf("Squadrati" to 8, "Medi" to 16, "Arrotondati" to 24)
+val ROW_HEIGHTS = listOf(48, 60, 72)
 
 /** Whether [id] is in the comma-separated [csv] (see [Settings.reportedSensors]). */
 fun sensorListed(csv: String, id: String) = csv.split(",").map { it.trim() }.contains(id)
